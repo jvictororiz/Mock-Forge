@@ -1,11 +1,16 @@
 import type * as Monaco from 'monaco-editor';
-import { findJsonErrorLocations } from './jsonErrors';
-import { debounce } from './debounce';
+import type { JsonEditorStatus } from '../../shared/jsonFormat';
 import { getMockedLineNumbers } from '../../shared/trafficMockPaths';
 
-const MARKER_OWNER = 'mockforge-json';
-
 let themeReady = false;
+
+export function jsonEditorStatusFromMarkers(
+  valueLength: number,
+  hasError: boolean,
+): JsonEditorStatus | undefined {
+  if (valueLength === 0) return undefined;
+  return hasError ? 'invalid' : 'valid';
+}
 
 export function ensureMockforgeMonacoTheme(monaco: typeof import('monaco-editor')): void {
   if (themeReady) return;
@@ -55,9 +60,15 @@ export function buildMonacoJsonOptions(
     folding: true,
     scrollBeyondLastLine: false,
     wordWrap: 'on',
-    automaticLayout: true,
+    automaticLayout: false,
     padding: { top: 10, bottom: 10 },
     renderLineHighlight: 'line',
+    occurrencesHighlight: 'off',
+    selectionHighlight: false,
+    stickyScroll: { enabled: false },
+    stopRenderingLineAfter: 20000,
+    maxTokenizationLineLength: 20000,
+    'semanticHighlighting.enabled': false,
     overviewRulerLanes: 0,
     hideCursorInOverviewRuler: true,
     overviewRulerBorder: false,
@@ -189,23 +200,6 @@ export function triggerMonacoReplace(container?: ParentNode | null): boolean {
   return true;
 }
 
-function setJsonMarkers(
-  monaco: typeof Monaco,
-  model: Monaco.editor.ITextModel,
-  text: string,
-): ReturnType<typeof findJsonErrorLocations> {
-  const errors = findJsonErrorLocations(text);
-  monaco.editor.setModelMarkers(model, MARKER_OWNER, errors.map((error) => ({
-    startLineNumber: error.line + 1,
-    startColumn: error.column + 1,
-    endLineNumber: error.line + 1,
-    endColumn: Math.max(error.column + 2, error.column + 1),
-    message: error.message,
-    severity: monaco.MarkerSeverity.Error,
-  })));
-  return errors;
-}
-
 function findScrollParent(element: HTMLElement | null): HTMLElement | null {
   let current = element?.parentElement ?? null;
   while (current) {
@@ -218,76 +212,102 @@ function findScrollParent(element: HTMLElement | null): HTMLElement | null {
   return null;
 }
 
-export function setupMonacoJsonErrorNavigation(
+function errorMarkersFor(
   editor: Monaco.editor.IStandaloneCodeEditor,
   monaco: typeof Monaco,
+): Monaco.editor.IMarker[] {
+  const model = editor.getModel();
+  if (!model) return [];
+  return monaco.editor.getModelMarkers({ resource: model.uri }).filter(
+    (marker) => marker.severity === monaco.MarkerSeverity.Error,
+  );
+}
+
+export function setupMonacoJsonWorkerValidation(
+  editor: Monaco.editor.IStandaloneCodeEditor,
+  monaco: typeof Monaco,
+  onStatus: (status: JsonEditorStatus | undefined) => void,
 ): () => void {
   let activeIndex = -1;
-  let cachedErrors: ReturnType<typeof findJsonErrorLocations> = [];
 
-  const refreshMarkers = () => {
+  const publish = () => {
     const model = editor.getModel();
     if (!model) return;
-    cachedErrors = setJsonMarkers(monaco, model, model.getValue());
-    activeIndex = -1;
+    onStatus(jsonEditorStatusFromMarkers(
+      model.getValueLength(),
+      errorMarkersFor(editor, monaco).length > 0,
+    ));
   };
 
-  const debouncedRefresh = debounce(refreshMarkers, 120);
-  const contentDisposable = editor.onDidChangeModelContent(() => {
-    debouncedRefresh();
+  const markersDisposable = monaco.editor.onDidChangeMarkers((uris) => {
+    const model = editor.getModel();
+    if (!model) return;
+    const modelUri = model.uri.toString();
+    if (!uris.some((uri) => uri.toString() === modelUri)) return;
+    activeIndex = -1;
+    publish();
   });
-
-  refreshMarkers();
 
   const action = editor.addAction({
     id: 'mockforge.nextJsonError',
     label: 'Next JSON error',
     keybindings: [monaco.KeyCode.F2],
     run: () => {
-      if (cachedErrors.length === 0) {
-        refreshMarkers();
-      }
-      if (cachedErrors.length === 0) return;
+      const errors = errorMarkersFor(editor, monaco);
+      if (errors.length === 0) return;
 
       activeIndex = activeIndex < 0
         ? 0
-        : (activeIndex + 1) % cachedErrors.length;
+        : (activeIndex + 1) % errors.length;
 
-      const error = cachedErrors[activeIndex];
-      const position = {
-        lineNumber: error.line + 1,
-        column: error.column + 1,
-      };
-
-      editor.setPosition(position);
-      editor.revealLineInCenter(position.lineNumber);
-      editor.setSelection({
-        startLineNumber: position.lineNumber,
-        startColumn: position.column,
-        endLineNumber: position.lineNumber,
-        endColumn: position.column,
+      const error = errors[activeIndex];
+      editor.setPosition({
+        lineNumber: error.startLineNumber,
+        column: error.startColumn,
       });
+      editor.revealLineInCenter(error.startLineNumber);
       editor.focus();
     },
   });
 
   return () => {
-    contentDisposable.dispose();
+    markersDisposable.dispose();
     action.dispose();
-    debouncedRefresh.cancel();
-    const model = editor.getModel();
-    if (model) {
-      monaco.editor.setModelMarkers(model, MARKER_OWNER, []);
-    }
   };
 }
 
-export function subscribeMonacoContentSizeChange(
+export function bindMonacoContainerLayout(
   editor: Monaco.editor.IStandaloneCodeEditor,
-  onChange: () => void,
 ): () => void {
-  const disposable = editor.onDidContentSizeChange(onChange);
-  return () => disposable.dispose();
+  const node = editor.getContainerDomNode();
+  let frame = 0;
+  let lastWidth = -1;
+  let lastHeight = -1;
+
+  const layout = () => {
+    frame = 0;
+    const width = node.clientWidth;
+    const height = node.clientHeight;
+    if (width === 0 || height === 0) return;
+    if (width === lastWidth && height === lastHeight) return;
+    lastWidth = width;
+    lastHeight = height;
+    editor.layout({ width, height });
+  };
+
+  const schedule = () => {
+    if (frame) return;
+    frame = requestAnimationFrame(layout);
+  };
+
+  const observer = new ResizeObserver(schedule);
+  observer.observe(node);
+  schedule();
+
+  return () => {
+    if (frame) cancelAnimationFrame(frame);
+    observer.disconnect();
+  };
 }
 
 export function setupMonacoScrollChaining(
@@ -336,12 +356,6 @@ export function replaceMonacoEditorValue(
 
 export const MONACO_JSON_LINE_HEIGHT_PX = 18;
 
-export function getMonacoJsonHeight(
-  contentHeight: number,
-  minRows: number,
-  maxRows = 40,
-): number {
-  const minHeight = minRows * MONACO_JSON_LINE_HEIGHT_PX + 20;
-  const maxHeight = maxRows * MONACO_JSON_LINE_HEIGHT_PX + 20;
-  return Math.min(Math.max(contentHeight, minHeight), maxHeight);
+export function getMonacoJsonViewportHeight(rows: number): number {
+  return rows * MONACO_JSON_LINE_HEIGHT_PX + 20;
 }

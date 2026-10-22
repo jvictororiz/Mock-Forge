@@ -41,8 +41,8 @@ export function computeJsonFloatingPlacement(
   return { bottom, right, visible: true };
 }
 
-function getScrollViewportRect(element: HTMLElement): Rect {
-  let parent = element.parentElement;
+export function findJsonScrollParent(element: HTMLElement | null): HTMLElement | null {
+  let parent = element?.parentElement ?? null;
 
   while (parent) {
     const { overflowY, overflow } = window.getComputedStyle(parent);
@@ -53,10 +53,17 @@ function getScrollViewportRect(element: HTMLElement): Rect {
       || overflow === 'auto'
       || overflow === 'scroll'
     ) {
-      return parent.getBoundingClientRect();
+      return parent;
     }
     parent = parent.parentElement;
   }
+
+  return null;
+}
+
+function getScrollViewportRect(element: HTMLElement): Rect {
+  const parent = findJsonScrollParent(element);
+  if (parent) return parent.getBoundingClientRect();
 
   return {
     top: 0,

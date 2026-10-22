@@ -1,6 +1,6 @@
-import React, { memo, useCallback, useMemo } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { shallow } from 'zustand/shallow';
-import { getJsonEditorStatus } from '../../shared/jsonFormat';
+import type { JsonEditorStatus } from '../../shared/jsonFormat';
 import { useAppStore } from '../stores/appStore';
 import { JsonEditor } from './JsonEditor';
 import { MatchRulesEditor } from './MatchRulesEditor';
@@ -82,6 +82,20 @@ function cloneRequestOverride(source: RequestOverrideVariant, name: string): Req
   };
 }
 
+function useJsonSectionStatus(resetKey: string) {
+  const [status, setStatus] = useState<JsonEditorStatus>();
+
+  useEffect(() => {
+    setStatus(undefined);
+  }, [resetKey]);
+
+  const onValidationChange = useCallback((next: JsonEditorStatus | undefined) => {
+    setStatus((current) => (current === next ? current : next));
+  }, []);
+
+  return { status, onValidationChange };
+}
+
 type RouteDetailEditorProps = {
   route: Route;
   updateRoute: (route: Route) => void;
@@ -122,29 +136,18 @@ const RouteDetailEditor = memo(function RouteDetailEditor({
     });
   }, [activeRequest, requestOverrides, update]);
 
+  const validationKey = `${route.id}:${editorTab}`;
+  const requestHeadersValidation = useJsonSectionStatus(validationKey);
+  const requestBodyValidation = useJsonSectionStatus(validationKey);
+  const responseHeadersValidation = useJsonSectionStatus(validationKey);
+  const responseBodyValidation = useJsonSectionStatus(validationKey);
   const requestHeadersJson = useMemo(
     () => JSON.stringify(activeRequest?.headers || {}, null, 2),
     [activeRequest?.headers],
   );
-  const requestHeadersJsonStatus = useMemo(
-    () => getJsonEditorStatus(requestHeadersJson),
-    [requestHeadersJson],
-  );
-  const requestBodyJsonStatus = useMemo(
-    () => getJsonEditorStatus(activeRequest?.body || ''),
-    [activeRequest?.body],
-  );
   const responseHeadersJson = useMemo(
     () => JSON.stringify(activeResponse?.headers || {}, null, 2),
     [activeResponse?.headers],
-  );
-  const responseHeadersJsonStatus = useMemo(
-    () => getJsonEditorStatus(responseHeadersJson),
-    [responseHeadersJson],
-  );
-  const responseBodyJsonStatus = useMemo(
-    () => getJsonEditorStatus(activeResponse?.body || ''),
-    [activeResponse?.body],
   );
 
   const handleRequestHeadersJsonChange = useCallback((val: string) => {
@@ -399,7 +402,7 @@ const RouteDetailEditor = memo(function RouteDetailEditor({
                 <EditorSectionCard
                   title={t.routes.requestHeaders}
                   kind="request"
-                  jsonStatus={requestHeadersJsonStatus}
+                  jsonStatus={requestHeadersValidation.status}
                   defaultOpen={false}
                   resetKey={route.id}
                 >
@@ -428,11 +431,15 @@ const RouteDetailEditor = memo(function RouteDetailEditor({
                       hintText={t.routes.mergeHeadersHint}
                       onChange={handleRequestMergeHeadersChange}
                       onMergeFieldsChange={handleRequestMergeHeaderFieldsChange}
+                      onValidationChange={requestHeadersValidation.onValidationChange}
+                      syncKey={`${route.id}:request:headers`}
                     />
                   ) : (
                     <JsonEditor
                       value={requestHeadersJson}
                       onChange={handleRequestHeadersJsonChange}
+                      onValidationChange={requestHeadersValidation.onValidationChange}
+                      syncKey={`${route.id}:request:headers`}
                       minRows={8}
                     />
                   )}
@@ -441,7 +448,7 @@ const RouteDetailEditor = memo(function RouteDetailEditor({
                 <EditorSectionCard
                   title={t.routes.requestBody}
                   kind="request"
-                  jsonStatus={requestBodyJsonStatus}
+                  jsonStatus={requestBodyValidation.status}
                   resetKey={route.id}
                 >
                   <label style={styles.subLabel}>{t.routes.bodyModeLabel}</label>
@@ -469,13 +476,19 @@ const RouteDetailEditor = memo(function RouteDetailEditor({
                       hintText={t.routes.mergeBodyHint}
                       onChange={handleRequestBodyChange}
                       onMergeFieldsChange={handleRequestMergeFieldsChange}
+                      onValidationChange={requestBodyValidation.onValidationChange}
+                      syncKey={`${route.id}:request:body`}
+                      fillViewport
                     />
                   ) : (
                     <JsonEditor
                       value={activeRequest.body || ''}
                       onChange={handleRequestBodyChange}
+                      onValidationChange={requestBodyValidation.onValidationChange}
+                      syncKey={`${route.id}:request:body`}
                       minRows={12}
                       placeholder={t.routes.requestBodyPlaceholder}
+                      fillViewport
                     />
                   )}
                 </EditorSectionCard>
@@ -565,13 +578,15 @@ const RouteDetailEditor = memo(function RouteDetailEditor({
                 <EditorSectionCard
                   title={t.routes.responseHeaders}
                   kind="response"
-                  jsonStatus={responseHeadersJsonStatus}
+                  jsonStatus={responseHeadersValidation.status}
                   defaultOpen={false}
                   resetKey={route.id}
                 >
                   <JsonEditor
                     value={responseHeadersJson}
                     onChange={handleResponseHeadersJsonChange}
+                    onValidationChange={responseHeadersValidation.onValidationChange}
+                    syncKey={`${route.id}:response:headers`}
                     minRows={8}
                   />
                 </EditorSectionCard>
@@ -579,14 +594,17 @@ const RouteDetailEditor = memo(function RouteDetailEditor({
                 <EditorSectionCard
                   title={t.routes.responseBody}
                   kind="response"
-                  jsonStatus={responseBodyJsonStatus}
+                  jsonStatus={responseBodyValidation.status}
                   resetKey={route.id}
                 >
                   <JsonEditor
                     value={activeResponse.body}
                     onChange={handleResponseBodyChange}
+                    onValidationChange={responseBodyValidation.onValidationChange}
+                    syncKey={`${route.id}:response:body`}
                     minRows={14}
                     placeholder={t.routes.responseBodyPlaceholder}
+                    fillViewport
                   />
                 </EditorSectionCard>
               </InactiveMockPanel>

@@ -1,8 +1,7 @@
-import React, { useMemo, useState } from 'react';
-import { isValidJson, prettifyJsonIfPossible } from '../../shared/jsonFormat';
+import React, { useState } from 'react';
+import { prettifyJsonIfPossible } from '../../shared/jsonFormat';
 import { repairJsonIfPossible } from '../../shared/jsonRepair';
 import { JsonFloatingAnchor } from './JsonFloatingAnchor';
-import { useDebouncedValue } from '../hooks/useDebouncedValue';
 
 const BOTTOM_INSET = 24;
 
@@ -18,33 +17,42 @@ function AiSparklesIcon() {
 
 export function JsonEditorFloatingActions({
   containerRef,
-  value,
+  visible,
+  canFormat,
+  canRepair,
+  readValue,
   onChange,
 }: {
   containerRef: React.RefObject<HTMLElement>;
-  value: string;
+  visible: boolean;
+  canFormat: boolean;
+  canRepair: boolean;
+  readValue: () => string;
   onChange: (value: string) => void;
 }) {
-  const debouncedValue = useDebouncedValue(value, 150);
-  const canFormat = useMemo(() => isValidJson(debouncedValue), [debouncedValue]);
-  const canRepair = !canFormat && debouncedValue.trim().length > 0;
   const [repairing, setRepairing] = useState(false);
 
-  if (!value.trim()) return null;
+  if (!visible) return null;
 
   const handleFormat = () => {
-    if (!canFormat) return;
-    onChange(prettifyJsonIfPossible(value));
+    if (!canFormat || repairing) return;
+    const current = readValue();
+    window.requestAnimationFrame(() => {
+      window.setTimeout(() => {
+        onChange(prettifyJsonIfPossible(current));
+      }, 0);
+    });
   };
 
   const handleRepair = () => {
-    if (repairing) return;
+    if (!canRepair || repairing) return;
 
+    const current = readValue();
     setRepairing(true);
     window.requestAnimationFrame(() => {
       window.setTimeout(() => {
         try {
-          const repaired = repairJsonIfPossible(value);
+          const repaired = repairJsonIfPossible(current);
           if (repaired) onChange(repaired);
         } finally {
           setRepairing(false);

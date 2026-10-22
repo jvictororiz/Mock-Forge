@@ -1,8 +1,24 @@
 import React, { useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { computeJsonFloatingStyle } from '../utils/jsonFloatingPosition';
+import { computeJsonFloatingPlacement, findJsonScrollParent } from '../utils/jsonFloatingPosition';
 
 const FLOATING_Z_INDEX = 1000;
+
+const HIDDEN_STYLE: React.CSSProperties = {
+  position: 'fixed',
+  top: -9999,
+  left: -9999,
+  zIndex: FLOATING_Z_INDEX,
+  visibility: 'hidden',
+  pointerEvents: 'none',
+};
+
+function sameAnchorStyle(current: React.CSSProperties, next: React.CSSProperties): boolean {
+  return current.top === next.top
+    && current.bottom === next.bottom
+    && current.right === next.right
+    && current.visibility === next.visibility;
+}
 
 export function JsonFloatingAnchor({
   containerRef,
@@ -17,57 +33,49 @@ export function JsonFloatingAnchor({
   active?: boolean;
   children: React.ReactNode;
 }) {
-  const [style, setStyle] = useState<React.CSSProperties>({
-    position: 'fixed',
-    top: -9999,
-    left: -9999,
-    zIndex: FLOATING_Z_INDEX,
-    visibility: 'hidden',
-    pointerEvents: 'none',
-  });
+  const [style, setStyle] = useState<React.CSSProperties>(HIDDEN_STYLE);
 
   useLayoutEffect(() => {
     if (!active) {
-      setStyle({
-        position: 'fixed',
-        top: -9999,
-        left: -9999,
-        zIndex: FLOATING_Z_INDEX,
-        visibility: 'hidden',
-        pointerEvents: 'none',
-      });
+      setStyle((current) => (sameAnchorStyle(current, HIDDEN_STYLE) ? current : HIDDEN_STYLE));
       return;
     }
 
     let setupFrame = 0;
     let observer: ResizeObserver | null = null;
+    let scrollParent: HTMLElement | null = null;
 
     const updatePosition = () => {
       const container = containerRef.current;
       if (!container) return;
 
-      const next = computeJsonFloatingStyle(container, placement, inset);
-      if (!next.visible) {
-        setStyle({
-          position: 'fixed',
-          top: -9999,
-          left: -9999,
-          zIndex: FLOATING_Z_INDEX,
-          visibility: 'hidden',
-          pointerEvents: 'none',
-        });
-        return;
-      }
+      const viewportRect = scrollParent
+        ? scrollParent.getBoundingClientRect()
+        : {
+            top: 0,
+            left: 0,
+            right: window.innerWidth,
+            bottom: window.innerHeight,
+          };
+      const nextPlacement = computeJsonFloatingPlacement(
+        container.getBoundingClientRect(),
+        viewportRect,
+        placement,
+        inset,
+      );
+      const next: React.CSSProperties = !nextPlacement.visible
+        ? HIDDEN_STYLE
+        : {
+            position: 'fixed',
+            ...(nextPlacement.top !== undefined ? { top: nextPlacement.top } : {}),
+            ...(nextPlacement.bottom !== undefined ? { bottom: nextPlacement.bottom } : {}),
+            right: nextPlacement.right,
+            zIndex: FLOATING_Z_INDEX,
+            visibility: 'visible',
+            pointerEvents: 'auto',
+          };
 
-      setStyle({
-        position: 'fixed',
-        ...(next.top !== undefined ? { top: next.top } : {}),
-        ...(next.bottom !== undefined ? { bottom: next.bottom } : {}),
-        right: next.right,
-        zIndex: FLOATING_Z_INDEX,
-        visibility: 'visible',
-        pointerEvents: 'auto',
-      });
+      setStyle((current) => (sameAnchorStyle(current, next) ? current : next));
     };
 
     const setup = () => {
@@ -77,26 +85,21 @@ export function JsonFloatingAnchor({
         return;
       }
 
+      scrollParent = findJsonScrollParent(container);
       updatePosition();
-
-      document.addEventListener('scroll', updatePosition, { capture: true, passive: true });
+      scrollParent?.addEventListener('scroll', updatePosition, { passive: true });
       window.addEventListener('resize', updatePosition);
 
       observer = new ResizeObserver(updatePosition);
       observer.observe(container);
-
-      let parent = container.parentElement;
-      while (parent) {
-        observer.observe(parent);
-        parent = parent.parentElement;
-      }
+      if (scrollParent) observer.observe(scrollParent);
     };
 
     setup();
 
     return () => {
       window.cancelAnimationFrame(setupFrame);
-      document.removeEventListener('scroll', updatePosition, { capture: true });
+      scrollParent?.removeEventListener('scroll', updatePosition);
       window.removeEventListener('resize', updatePosition);
       observer?.disconnect();
     };

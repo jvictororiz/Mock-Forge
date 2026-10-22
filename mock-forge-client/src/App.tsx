@@ -27,9 +27,11 @@ const HistoryLayout = lazy(() => import('./components/HistoryLayout').then((modu
 
 function PersistentPane({
   active,
+  unmountOnHide = false,
   children,
 }: {
   active: boolean;
+  unmountOnHide?: boolean;
   children: React.ReactNode;
 }) {
   const paneRef = useRef<HTMLDivElement>(null);
@@ -66,7 +68,7 @@ function PersistentPane({
         display: active ? 'flex' : 'none',
       }}
     >
-      {children}
+      {active || !unmountOnHide ? children : null}
     </div>
   );
 }
@@ -171,7 +173,7 @@ export default function App() {
       <Header />
       <main style={styles.main}>
         <ErrorBoundary>
-          <PersistentPane active={activeTab === 'traffic'}>
+          <PersistentPane active={activeTab === 'traffic'} unmountOnHide>
             <TrafficLayout />
           </PersistentPane>
           <PersistentPane active={activeTab === 'settings'}>

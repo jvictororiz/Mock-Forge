@@ -3,12 +3,12 @@ import type * as Monaco from 'monaco-editor';
 import { tryFormatJson } from '../utils/format';
 import {
   applyMonacoMockedLineHighlights,
+  bindMonacoContainerLayout,
   buildMonacoJsonOptions,
   ensureMockforgeMonacoTheme,
-  getMonacoJsonHeight,
+  getMonacoJsonViewportHeight,
   registerMonacoJsonEditor,
   setupMonacoScrollChaining,
-  subscribeMonacoContentSizeChange,
 } from '../utils/monacoJsonEditor';
 import { useMonacoReady } from '../hooks/useMonacoReady';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -26,10 +26,10 @@ export const JsonViewer = memo(function JsonViewer({
   const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<typeof Monaco | null>(null);
   const scrollCleanupRef = useRef<(() => void) | null>(null);
-  const sizeChangeCleanupRef = useRef<(() => void) | null>(null);
   const registerCleanupRef = useRef<(() => void) | null>(null);
   const highlightCleanupRef = useRef<(() => void) | null>(null);
-  const [height, setHeight] = useState(getMonacoJsonHeight(6 * 18, 6, 30));
+  const layoutCleanupRef = useRef<(() => void) | null>(null);
+  const height = getMonacoJsonViewportHeight(30);
   const [editorReady, setEditorReady] = useState(false);
   const monacoReady = useMonacoReady();
   const editorOptions = useMemo(() => buildMonacoJsonOptions(true), []);
@@ -43,14 +43,8 @@ export const JsonViewer = memo(function JsonViewer({
     registerCleanupRef.current = registerMonacoJsonEditor(editor);
     scrollCleanupRef.current?.();
     scrollCleanupRef.current = setupMonacoScrollChaining(editor);
-    sizeChangeCleanupRef.current?.();
-
-    const updateHeight = () => {
-      setHeight(getMonacoJsonHeight(editor.getContentHeight(), 6, 30));
-    };
-
-    updateHeight();
-    sizeChangeCleanupRef.current = subscribeMonacoContentSizeChange(editor, updateHeight);
+    layoutCleanupRef.current?.();
+    layoutCleanupRef.current = bindMonacoContainerLayout(editor);
     setEditorReady(true);
   }, []);
 
@@ -83,8 +77,8 @@ export const JsonViewer = memo(function JsonViewer({
     highlightCleanupRef.current = null;
     registerCleanupRef.current?.();
     registerCleanupRef.current = null;
-    sizeChangeCleanupRef.current?.();
-    sizeChangeCleanupRef.current = null;
+    layoutCleanupRef.current?.();
+    layoutCleanupRef.current = null;
     scrollCleanupRef.current?.();
     scrollCleanupRef.current = null;
     editorRef.current = null;

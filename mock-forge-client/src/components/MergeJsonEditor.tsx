@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { JsonEditorStatus } from '../../shared/jsonFormat';
 import { JsonEditor } from './JsonEditor';
 import { JsonInlineFoldButton, JsonInlineLineNumber } from './JsonLineGutter';
 import { JsonSearchBar } from './JsonSearchBar';
@@ -133,13 +134,19 @@ export function MergeJsonEditor({
   mergeFields,
   onChange,
   onMergeFieldsChange,
+  onValidationChange,
+  syncKey,
   hintText,
+  fillViewport = false,
 }: {
   value: string;
   mergeFields: string[];
   onChange: (value: string) => void;
   onMergeFieldsChange: (fields: string[]) => void;
+  onValidationChange?: (status: JsonEditorStatus | undefined) => void;
+  syncKey?: string;
   hintText?: string;
+  fillViewport?: boolean;
 }) {
   const { t } = useI18n();
   const resolvedHintText = hintText ?? t.mergeJson.defaultBodyHint;
@@ -166,6 +173,11 @@ export function MergeJsonEditor({
   );
   const selectedSet = useMemo(() => new Set(mergeFields), [mergeFields]);
   const invalidJson = parsed === null && !!value.trim();
+
+  useEffect(() => {
+    if (!onValidationChange || invalidJson) return;
+    onValidationChange(parsed !== null ? 'valid' : undefined);
+  }, [invalidJson, onValidationChange, parsed]);
 
   const togglePath = (path: string) => {
     if (getCoveringAncestor(path, mergeFields)) return;
@@ -230,7 +242,10 @@ export function MergeJsonEditor({
       <JsonEditor
         value={value}
         onChange={onChange}
+        onValidationChange={onValidationChange}
+        syncKey={syncKey}
         minRows={8}
+        fillViewport={fillViewport}
       />
     );
   }
