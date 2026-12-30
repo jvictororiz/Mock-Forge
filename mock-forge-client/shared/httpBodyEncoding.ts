@@ -1,3 +1,5 @@
+import { prettifyJsonIfPossible } from './jsonFormat';
+
 const ENCODING_ALIASES: Record<string, 'gzip' | 'deflate' | 'br'> = {
   gzip: 'gzip',
   'x-gzip': 'gzip',
@@ -73,7 +75,7 @@ export function normalizeCapturedBody(
 ): { body: string; headers: Record<string, string> } {
   const encoding = headers['content-encoding'] || headers['Content-Encoding'];
   return {
-    body: decodeHttpBody(buffer, encoding),
+    body: prettifyJsonIfPossible(decodeHttpBody(buffer, encoding)),
     headers: stripContentEncodingHeaders(headers),
   };
 }

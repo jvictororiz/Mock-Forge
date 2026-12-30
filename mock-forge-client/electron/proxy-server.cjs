@@ -12,23 +12,36 @@ const {
   applyHeadersOverride,
   findRequestMockRoute,
   getMockedRequestPathsFromOverride,
-  readRequestBody,
   shouldProxyApplyBodyOverride,
   shouldProxyApplyRequestOverride,
 } = require('./proxyOverrideUtils.cjs');
-const { forwardDirectUpstream, headersToRecord, TRAFFIC_BODY_CAPTURE_LIMIT } = require('./proxyUpstream.cjs');
+const { forwardDirectUpstream, headersToRecord } = require('./proxyUpstream.cjs');
 const { normalizeCapturedBody } = require('./proxyBodyUtils.cjs');
 const { attachClientDisconnectMonitor } = require('./proxyClientMonitor.cjs');
-const { matchesRoutePath } = require('./routePathMatch.cjs');
+const { shouldInterceptForMock } = require('./proxyRouteMatch.cjs');
+const { TRAFFIC_BODY_CAPTURE_LIMIT } = require('./constants.cjs');
+const {
+  MOCKFORGE_CLIENT_IP_HEADER,
+  MOCKFORGE_CLIENT_UA_HEADER,
+  MOCKFORGE_RESPONSE_MARKER_HEADER,
+  MOCKFORGE_REQUEST_MARKER_HEADER,
+  MOCKFORGE_REQUEST_BODY_PATHS_HEADER,
+  MOCKFORGE_REQUEST_HEADER_FIELDS_HEADER,
+  MOCKFORGE_FORCED_EXECUTION_HEADER,
+  MOCKFORGE_REQUEST_ID_HEADER,
+} = require('./mockforgeHeaders.cjs');
 
-const MOCKFORGE_CLIENT_IP_HEADER = 'x-mockforge-client-ip';
-const MOCKFORGE_CLIENT_UA_HEADER = 'x-mockforge-client-ua';
-const MOCKFORGE_RESPONSE_MARKER_HEADER = 'x-mockforge-mock-response';
-const MOCKFORGE_REQUEST_MARKER_HEADER = 'x-mockforge-mock-request';
-const MOCKFORGE_REQUEST_BODY_PATHS_HEADER = 'x-mockforge-mock-request-body-paths';
-const MOCKFORGE_REQUEST_HEADER_FIELDS_HEADER = 'x-mockforge-mock-request-header-fields';
-const MOCKFORGE_FORCED_EXECUTION_HEADER = 'x-mockforge-forced-execution';
-const MOCKFORGE_REQUEST_ID_HEADER = 'x-mockforge-request-id';
+// The modules above (except proxyUpstream/proxyClientMonitor) are generated
+// from shared/ by scripts/build-proxy.js — edit the TypeScript sources.
+
+function readRequestBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
 const SHUTDOWN_GRACE_MS = 5000;
 const MOCKSERVER_RETRY_ATTEMPTS = 3;
 const MOCKSERVER_RETRY_DELAY_MS = 50;
@@ -62,18 +75,6 @@ function applyInterceptRoutes(routes) {
 
 function applyRequestMockRoutes(routes) {
   requestMockRoutes = Array.isArray(routes) ? routes : [];
-}
-
-function shouldInterceptForMock(method, url, routes) {
-  const requestPath = (url || '/').split('?')[0] || '/';
-  const normalizedMethod = (method || 'GET').toUpperCase();
-
-  return routes.some((route) => {
-    const routeMethod = (route.method || 'GET').toUpperCase();
-    if (routeMethod !== normalizedMethod) return false;
-
-    return matchesRoutePath(route.path, requestPath);
-  });
 }
 
 try {

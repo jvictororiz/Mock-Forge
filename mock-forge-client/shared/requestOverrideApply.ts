@@ -1,4 +1,5 @@
 import type { RequestOverride } from './types';
+import { matchesRoutePath } from './routePathMatch';
 import { parseJsonBody, applyMergeFields } from './jsonMergeUtils';
 
 export interface ProxyRequestMockRoute {
@@ -148,4 +149,20 @@ export function shouldProxyApplyHeadersOverride(requestOverride?: RequestOverrid
 export function shouldProxyApplyRequestOverride(requestOverride?: RequestOverride): boolean {
   return shouldProxyApplyBodyOverride(requestOverride)
     || shouldProxyApplyHeadersOverride(requestOverride);
+}
+
+export function findRequestMockRoute(
+  method: string,
+  url: string,
+  routes: ProxyRequestMockRoute[],
+): ProxyRequestMockRoute | undefined {
+  const requestPath = (url || '/').split('?')[0] || '/';
+  const normalizedMethod = (method || 'GET').toUpperCase();
+
+  return routes.find((route) => {
+    const routeMethod = (route.method || 'GET').toUpperCase();
+    if (routeMethod !== normalizedMethod) return false;
+
+    return matchesRoutePath(route.path, requestPath);
+  });
 }

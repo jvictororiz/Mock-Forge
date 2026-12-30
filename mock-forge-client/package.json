@@ -7,7 +7,7 @@
   "license": "MIT",
   "scripts": {
     "dev": "node scripts/dev.js",
-    "build": "npm run build:mcp && tsc -p tsconfig.electron.json && node scripts/copy-proxy.js && vite build",
+    "build": "npm run build:mcp && tsc -p tsconfig.electron.json && node scripts/build-proxy.js && vite build",
     "build:mcp": "npm install --prefix mcp && node scripts/build-mcp.js",
     "clean:packaging": "node scripts/clean-packaging-artifacts.js",
     "build:mac": "npm run clean:packaging && npm run build && npm run download-scrcpy-server && npm run download-jre && npm run prepare-jre-for-build && electron-builder --mac",
