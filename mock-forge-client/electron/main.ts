@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, screen, shell } from 'electron';
 import type { MenuItemConstructorOptions } from 'electron';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'fs';
 import { arch, release, tmpdir } from 'os';
@@ -661,7 +661,7 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', async () => {
-  githubFeedback.cancelSignIn();
+  void githubFeedback.cancelSignIn();
   stopTrafficPolling();
   stopAdbPolling();
   await scrcpyMirrorService.stop();
@@ -673,7 +673,7 @@ app.on('window-all-closed', async () => {
 
 app.on('before-quit', async () => {
   stopMcpBridge();
-  githubFeedback.cancelSignIn();
+  void githubFeedback.cancelSignIn();
   stopTrafficPolling();
   stopAdbPolling();
   await scrcpyMirrorService.stop();
@@ -783,8 +783,9 @@ function ensureParentDirectory(filePath: string): void {
 
 ipcMain.handle('mirror:copy-screenshot', async (_e, pngBase64: string) => {
   try {
-    const image = nativeImage.createFromBuffer(Buffer.from(pngBase64, 'base64'));
-    clipboard.writeImage(image);
+    await clipboard.write([
+      new ClipboardItem({ 'image/png': new Blob([Buffer.from(pngBase64, 'base64')]) }),
+    ]);
     return { success: true };
   } catch (error) {
     return {
@@ -852,7 +853,7 @@ ipcMain.handle('mirror:copy-recording', async (_e, data: ArrayBuffer, mimeType: 
     const tempDir = mkdtempSync(join(tmpdir(), 'mockforge-recording-'));
     const tempPath = join(tempDir, fileName);
     writeFileSync(tempPath, Buffer.from(data));
-    copyMediaFileToClipboard(tempPath, mimeType);
+    await copyMediaFileToClipboard(tempPath, mimeType);
     return { success: true };
   } catch (error) {
     return {

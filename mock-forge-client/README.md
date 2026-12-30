@@ -4,7 +4,7 @@ Desktop Electron app. See the [repository root README](../README.md) for monorep
 
 ## Requirements
 
-- Node.js 18+
+- Node.js 22.12+
 - Java 17+ is bundled in packaged builds; for development you may still need a local JDK on some setups
 
 ## Quick start

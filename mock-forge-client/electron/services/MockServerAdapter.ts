@@ -93,9 +93,16 @@ function buildHttpRequest(route: Route, matchRules?: MatchRule[]): Record<string
   return httpRequest;
 }
 
+// MockServer 9 rejects expectations whose statusCode is outside 100-999.
+function normalizeStatusCode(statusCode: number): number {
+  return Number.isInteger(statusCode) && statusCode >= 100 && statusCode <= 999
+    ? statusCode
+    : 200;
+}
+
 function buildStaticHttpResponse(response: MockResponse): Record<string, unknown> {
   const httpResponse: Record<string, unknown> = {
-    statusCode: response.statusCode,
+    statusCode: normalizeStatusCode(response.statusCode),
     headers: headersToMockServer({
       ...withoutInternalMockForgeHeaders(response.headers || {}),
       [MOCKFORGE_RESPONSE_MARKER_HEADER]: '1',
@@ -119,7 +126,7 @@ function buildTemplatedHttpResponse(response: MockResponse): Record<string, unkn
   const parsed = parseBody(templatedBody);
 
   const templatePayload: Record<string, unknown> = {
-    statusCode: response.statusCode,
+    statusCode: normalizeStatusCode(response.statusCode),
     headers: headersToMockServer({
       ...withoutInternalMockForgeHeaders(response.headers || {}),
       [MOCKFORGE_RESPONSE_MARKER_HEADER]: '1',

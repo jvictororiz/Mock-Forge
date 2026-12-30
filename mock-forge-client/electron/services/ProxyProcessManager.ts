@@ -26,6 +26,9 @@ function upstreamToProxyConfig(upstream?: Upstream | null): {
 
 function getProxyScriptPath(): string {
   const candidates = [
+    // Packaged builds unpack the proxy scripts next to app.asar (asarUnpack),
+    // because the proxy runs as a separate Node process outside the archive.
+    join(__dirname, 'proxy-server.cjs').replace('app.asar', 'app.asar.unpacked'),
     join(__dirname, 'proxy-server.cjs'),
     join(__dirname, '../electron/proxy-server.cjs'),
   ];

@@ -23,7 +23,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
           cache-dependency-path: mock-forge-client/package-lock.json
 
@@ -32,6 +32,14 @@ jobs:
 
       - name: Download MockServer JAR
         run: npm run download-mockserver
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Smoke test bundled MockServer
+        run: npm run smoke:mockserver
 
       - name: Typecheck renderer
         run: npx tsc --noEmit

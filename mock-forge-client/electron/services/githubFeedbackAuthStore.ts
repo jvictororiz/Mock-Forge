@@ -9,12 +9,12 @@ function authPath(): string {
   return join(app.getPath('userData'), FILE_NAME);
 }
 
-export function loadGitHubFeedbackAuth(): StoredGitHubAuth | null {
+export async function loadGitHubFeedbackAuth(): Promise<StoredGitHubAuth | null> {
   const path = authPath();
-  if (!existsSync(path) || !safeStorage.isEncryptionAvailable()) return null;
+  if (!existsSync(path) || !(await safeStorage.isAsyncEncryptionAvailable())) return null;
   try {
-    const json = safeStorage.decryptString(readFileSync(path));
-    const parsed = JSON.parse(json) as StoredGitHubAuth;
+    const { result } = await safeStorage.decryptStringAsync(readFileSync(path));
+    const parsed = JSON.parse(result) as StoredGitHubAuth;
     if (!parsed?.accessToken || !parsed.user?.login) return null;
     return parsed;
   } catch {
@@ -22,14 +22,14 @@ export function loadGitHubFeedbackAuth(): StoredGitHubAuth | null {
   }
 }
 
-export function saveGitHubFeedbackAuth(auth: StoredGitHubAuth | null): void {
+export async function saveGitHubFeedbackAuth(auth: StoredGitHubAuth | null): Promise<void> {
   const path = authPath();
   if (!auth) {
     if (existsSync(path)) unlinkSync(path);
     return;
   }
-  if (!safeStorage.isEncryptionAvailable()) {
+  if (!(await safeStorage.isAsyncEncryptionAvailable())) {
     throw new Error('encryption_unavailable');
   }
-  writeFileSync(path, safeStorage.encryptString(JSON.stringify(auth)));
+  writeFileSync(path, await safeStorage.encryptStringAsync(JSON.stringify(auth)));
 }
