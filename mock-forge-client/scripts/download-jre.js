@@ -135,12 +135,20 @@ function extractArchive(archivePath, extractDir, ext) {
 
   if (ext === 'zip') {
     if (process.platform === 'win32') {
-      execFileSync(
-        'powershell',
-        ['-NoProfile', '-Command', `Expand-Archive -Path "${archivePath}" -DestinationPath "${extractDir}" -Force`],
-        { stdio: 'inherit' },
-      );
-      return;
+      // Expand-Archive is broken on current GitHub Windows runners
+      // (PowerShell 7 archive module calls a missing .NET overload).
+      // The bsdtar shipped with Windows extracts zip files fine.
+      try {
+        execFileSync('tar', ['-xf', archivePath, '-C', extractDir], { stdio: 'inherit' });
+        return;
+      } catch {
+        execFileSync(
+          'powershell',
+          ['-NoProfile', '-Command', `Expand-Archive -Path "${archivePath}" -DestinationPath "${extractDir}" -Force`],
+          { stdio: 'inherit' },
+        );
+        return;
+      }
     }
 
     execFileSync('unzip', ['-q', archivePath, '-d', extractDir], { stdio: 'inherit' });
