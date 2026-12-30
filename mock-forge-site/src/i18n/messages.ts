@@ -24,6 +24,17 @@ export type Messages = {
     sub: string;
     points: { title: string; body: string }[];
   };
+  twoWay: {
+    title: string;
+    sub: string;
+    responseTitle: string;
+    responseBody: string;
+    requestTitle: string;
+    requestBody: string;
+    evidenceAlt: string;
+    evidenceCaption: string;
+    details: { title: string; body: string }[];
+  };
   screenshots: {
     title: string;
     sub: string;
@@ -67,7 +78,7 @@ export const messages: Messages = {
   meta: {
     title: 'Mock Forge — Mock server visual para APIs e apps mobile',
     description:
-      'Simule APIs no seu computador: intercepte o tráfego, configure regras de request e respostas completas. Offline, open source e sem cadastro.',
+      'Mock de response e mock de request no mesmo app: responda localmente ou altere a chamada e encaminhe pro backend real. Offline, open source e sem cadastro.',
   },
   brand: {
     name: 'Mock Forge',
@@ -81,7 +92,7 @@ export const messages: Messages = {
   },
   hero: {
     headline: 'Simule APIs com controle total do tráfego.',
-    sub: 'Um mock server visual para desenvolvimento. Intercepte chamadas HTTP, combine regras de request com respostas personalizadas e teste seu app mobile ou cliente sem depender do backend.',
+    sub: 'Um mock server visual que mocka os dois sentidos: a resposta que volta pro app e a requisição que sai dele. Intercepte chamadas HTTP, altere um campo e encaminhe pro backend real — ou responda localmente, sem depender do backend.',
     ctaPrimary: 'Baixar agora',
     ctaSecondary: 'Conhecer o produto',
   },
@@ -98,8 +109,36 @@ export const messages: Messages = {
         body: 'Combine path, query, headers e campos do body para o mock entrar em ação só quando a chamada fizer sentido.',
       },
       {
-        title: 'Respostas sob medida',
-        body: 'Monte a resposta a partir de uma chamada capturada, com templates, variantes e edição completa do payload.',
+        title: 'Mock nos dois sentidos',
+        body: 'Mocke a resposta, mocke a requisição — ou os dois na mesma rota, cada um com suas variantes e regras. É o diferencial do MockForge: a maioria das ferramentas só faz um dos lados.',
+      },
+    ],
+  },
+  twoWay: {
+    title: 'Mock de response e mock de request, no mesmo app',
+    sub: 'Quase toda ferramenta de mock só controla o que volta. O MockForge controla também o que sai: você altera a chamada no caminho e o backend real responde de verdade.',
+    responseTitle: 'Mock Response — o que volta',
+    responseBody:
+      'A chamada bate na rota e o MockForge responde localmente, sem tocar no backend: status, headers, body, delay e variantes por regra de matching. Toda vez que o endpoint é chamado, volta a resposta mockada.',
+    requestTitle: 'Mock Request — o que sai',
+    requestBody:
+      'A mesma interação, outro lado: o app faz a chamada real, o MockForge altera só o que você marcou — um atributo do body, um header — e encaminha pro backend de verdade. A resposta é real; só o request foi mockado.',
+    evidenceAlt:
+      'Editor do MockForge mostrando a aba Request de uma rota POST /checkout com mock de request ligado, alterando total e coupon em modo merge',
+    evidenceCaption:
+      'Na prática: o app envia o checkout com o total real, o MockForge sobrescreve só total e coupon (modo merge, campo a campo) e encaminha. Todo o resto do payload chega intacto no backend.',
+    details: [
+      {
+        title: 'Merge campo a campo',
+        body: 'Marque exatamente quais campos do JSON e quais headers entram no override. O restante da chamada original é preservado — ou substitua body e headers por completo, se preferir.',
+      },
+      {
+        title: 'Variantes com regras',
+        body: 'Várias variantes de request e de response na mesma rota, escolhidas por regras de header, query ou campo do body. Ex.: só alterar o total quando o cupom for X.',
+      },
+      {
+        title: 'Independentes, combináveis',
+        body: 'Ligue e desligue cada lado separadamente: só response, só request, os dois juntos ou passthrough total — por rota, no mesmo ambiente.',
       },
     ],
   },
@@ -110,17 +149,17 @@ export const messages: Messages = {
       {
         title: 'Monitor de tráfego',
         caption: 'Visualize requisições e respostas que passam pelo proxy.',
-        file: 'traffic.svg',
+        file: 'traffic.png',
       },
       {
         title: 'Editor de mocks',
         caption: 'Ajuste matching e payload da resposta lado a lado.',
-        file: 'mock-editor.svg',
+        file: 'mock-editor.png',
       },
       {
-        title: 'Ambientes e rotas',
-        caption: 'Organize portas, proxies e modos de encaminhamento.',
-        file: 'routes.svg',
+        title: 'Mock de request',
+        caption: 'Altere só os campos marcados e encaminhe pro backend real.',
+        file: 'request-mock.png',
       },
     ],
     placeholderHint: '',
@@ -134,8 +173,8 @@ export const messages: Messages = {
         body: 'Suba e pare o servidor local com um clique. Runtime incluso, porta configurável, sem depender de nuvem.',
       },
       {
-        title: 'Modos de rota flexíveis',
-        body: 'Resposta mockada, alteração + encaminhamento ou passthrough — combine no mesmo ambiente.',
+        title: 'Mock de request + response',
+        body: 'Os dois sentidos na mesma rota, com variantes e regras independentes — não só a resposta, como na maioria das ferramentas.',
       },
       {
         title: 'Ambientes versionáveis',

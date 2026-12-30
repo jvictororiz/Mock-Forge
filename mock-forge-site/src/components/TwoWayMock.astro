@@ -1,0 +1,151 @@
+---
+import type { Messages } from '../i18n/messages';
+
+type Props = { t: Messages };
+const { t } = Astro.props;
+---
+
+<section class="section twoway" id="two-way-mock">
+  <div class="container">
+    <div class="section-head reveal">
+      <h2>{t.twoWay.title}</h2>
+      <p>{t.twoWay.sub}</p>
+    </div>
+
+    <div class="modes">
+      <article class="mode reveal">
+        <span class="arrow down" aria-hidden="true">↓</span>
+        <h3>{t.twoWay.responseTitle}</h3>
+        <p>{t.twoWay.responseBody}</p>
+      </article>
+      <article class="mode reveal" style="transition-delay: 70ms">
+        <span class="arrow up" aria-hidden="true">↑</span>
+        <h3>{t.twoWay.requestTitle}</h3>
+        <p>{t.twoWay.requestBody}</p>
+      </article>
+    </div>
+
+    <figure class="evidence reveal">
+      <div class="frame">
+        <img
+          src="/screenshots/request-mock.png"
+          alt={t.twoWay.evidenceAlt}
+          width="1440"
+          height="900"
+          loading="lazy"
+        />
+      </div>
+      <figcaption>{t.twoWay.evidenceCaption}</figcaption>
+    </figure>
+
+    <ul class="details">
+      {
+        t.twoWay.details.map((detail, index) => (
+          <li class="reveal" style={`transition-delay: ${index * 50}ms`}>
+            <h3>{detail.title}</h3>
+            <p>{detail.body}</p>
+          </li>
+        ))
+      }
+    </ul>
+  </div>
+</section>
+
+<style>
+  .twoway {
+    border-block: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.015);
+  }
+
+  .modes {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.15rem;
+    margin-bottom: 1.5rem;
+  }
+
+  .mode {
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 1.1rem 1.2rem;
+  }
+
+  .arrow {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    font-weight: 700;
+    margin-bottom: 0.6rem;
+  }
+
+  .arrow.down {
+    color: #79c0ff;
+    border: 1px solid rgba(121, 192, 255, 0.45);
+  }
+
+  .arrow.up {
+    color: #3fb950;
+    border: 1px solid rgba(63, 185, 80, 0.45);
+  }
+
+  h3 {
+    margin: 0 0 0.4rem;
+    font-family: var(--font-display);
+    font-size: 1.02rem;
+    font-weight: 700;
+  }
+
+  p {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 0.92rem;
+    line-height: 1.65;
+  }
+
+  .evidence {
+    margin: 0 0 1.5rem;
+  }
+
+  .frame {
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+
+  .frame img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  figcaption {
+    margin-top: 0.6rem;
+    color: var(--text-muted);
+    font-size: 0.88rem;
+    line-height: 1.6;
+  }
+
+  .details {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1.15rem 1.35rem;
+  }
+
+  .details li {
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--line);
+  }
+
+  @media (max-width: 900px) {
+    .modes,
+    .details {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>
