@@ -62,6 +62,7 @@ const api: MockForgeAPI = {
     connect: (address) => ipcRenderer.invoke('adb:connect', address),
     connectDevice: (deviceId) => ipcRenderer.invoke('adb:connect-device', deviceId),
     setup: () => ipcRenderer.invoke('adb:setup'),
+    openDeepLink: (deviceId, uri) => ipcRenderer.invoke('adb:open-deep-link', deviceId, uri),
   },
   mirror: {
     status: () => ipcRenderer.invoke('mirror:status'),
@@ -86,6 +87,15 @@ const api: MockForgeAPI = {
       const handler = (_event: Electron.IpcRendererEvent, status: import('../shared/types').MirrorStatus) => callback(status);
       ipcRenderer.on('mirror:state', handler);
       return () => ipcRenderer.removeListener('mirror:state', handler);
+    },
+  },
+  logcat: {
+    start: (deviceId) => ipcRenderer.invoke('logcat:start', deviceId),
+    stop: () => ipcRenderer.invoke('logcat:stop'),
+    onEntries: (callback) => {
+      const handler = (_event: Electron.IpcRendererEvent, entries: import('../shared/logcat').LogcatEntry[]) => callback(entries);
+      ipcRenderer.on('logcat:entries', handler);
+      return () => ipcRenderer.removeListener('logcat:entries', handler);
     },
   },
   mcp: {

@@ -6,6 +6,7 @@ import { computeMirrorIdealWidth } from '../utils/mirrorIdealWidth';
 import { mirrorKeyActionForKeyDown, mirrorKeycodeForKeyUp } from '../../shared/mirrorKeyboard';
 import { useI18n } from '../hooks/useI18n';
 import { MirrorCaptureToolbar } from './MirrorCaptureToolbar';
+import { LogcatPanel } from './LogcatPanel';
 import { DraggablePanelHeader } from './DraggablePanelHeader';
 import type { MirrorStatus, MirrorTouchInput } from '../../shared/types';
 
@@ -36,6 +37,23 @@ export function DeviceMirrorPanel({
   }));
   const [webCodecsSupported, setWebCodecsSupported] = useState(true);
   const [hasRenderedFrame, setHasRenderedFrame] = useState(false);
+  const [tab, setTab] = useState<'mirror' | 'split' | 'logcat'>(() => {
+    try {
+      const stored = localStorage.getItem('mockforge.devicePanelView');
+      if (stored === 'split' || stored === 'logcat' || stored === 'mirror') return stored;
+    } catch {
+      // default below
+    }
+    return 'mirror';
+  });
+  const changeTab = (next: 'mirror' | 'split' | 'logcat') => {
+    setTab(next);
+    try {
+      localStorage.setItem('mockforge.devicePanelView', next);
+    } catch {
+      // persistence is best-effort
+    }
+  };
   const pointerDownRef = useRef(false);
   const pasteHandledRef = useRef(false);
 
@@ -275,7 +293,33 @@ export function DeviceMirrorPanel({
           </button>
         </div>
       </DraggablePanelHeader>
-      <div ref={viewportRef} style={styles.viewport}>
+      <div style={styles.tabs}>
+        <button
+          type="button"
+          style={{ ...styles.tabButton, ...(tab === 'mirror' ? styles.tabActive : {}) }}
+          onClick={() => changeTab('mirror')}
+        >
+          {t.mirror.tabMirror}
+        </button>
+        <button
+          type="button"
+          style={{ ...styles.tabButton, ...(tab === 'logcat' ? styles.tabActive : {}) }}
+          onClick={() => changeTab('logcat')}
+        >
+          {t.mirror.tabLogcat}
+        </button>
+        <button
+          type="button"
+          style={{ ...styles.tabButton, ...(tab === 'split' ? styles.tabActive : {}) }}
+          onClick={() => changeTab('split')}
+        >
+          {t.mirror.tabSplit}
+        </button>
+      </div>
+      <div
+        ref={viewportRef}
+        style={{ ...styles.viewport, display: tab === 'logcat' ? 'none' : 'flex' }}
+      >
         {webCodecsSupported && activeDevice ? (
           <canvas
             ref={canvasRef}
@@ -293,6 +337,15 @@ export function DeviceMirrorPanel({
           <div style={styles.placeholder}>{statusLabel}</div>
         )}
       </div>
+      {tab !== 'mirror' ? (
+        activeDevice ? (
+          <div style={tab === 'split' ? styles.splitLogcat : styles.fullLogcat}>
+            <LogcatPanel deviceId={activeDevice.id} />
+          </div>
+        ) : (
+          <div style={styles.placeholder}>{t.mirror.noDevice}</div>
+        )
+      ) : null}
       {activeDevice ? (
         <div style={styles.footer} title={activeDevice.id}>
           {activeDevice.name ?? activeDevice.id}
@@ -351,6 +404,40 @@ const styles: Record<string, React.CSSProperties> = {
     flexShrink: 0,
     lineHeight: 1,
     fontSize: '16px',
+  },
+  tabs: {
+    display: 'flex',
+    gap: '4px',
+    padding: '6px 10px 0',
+    flexShrink: 0,
+  },
+  tabButton: {
+    padding: '5px 12px',
+    fontSize: '11px',
+    background: 'var(--bg-secondary)',
+    color: 'var(--text-muted)',
+    border: '1px solid var(--border)',
+    borderRadius: '4px',
+    cursor: 'pointer',
+  },
+  tabActive: {
+    background: 'var(--accent)',
+    color: '#fff',
+    borderColor: 'var(--accent)',
+    fontWeight: 600,
+  },
+  splitLogcat: {
+    flex: 1,
+    minHeight: 0,
+    display: 'flex',
+    flexDirection: 'column',
+    borderTop: '1px solid var(--border)',
+  },
+  fullLogcat: {
+    flex: 1,
+    minHeight: 0,
+    display: 'flex',
+    flexDirection: 'column',
   },
   viewport: {
     flex: 1,
