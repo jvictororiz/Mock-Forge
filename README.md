@@ -9,6 +9,8 @@ Visual, offline desktop manager for [MockServer](https://www.mock-server.com/) â
 
 ![MockForge editor with mock routes and a response body](docs/screenshot.png)
 
+![MockForge traffic view with captured requests and a request body](docs/screenshot-traffic.png)
+
 ## Features
 
 - **Embedded MockServer** â€” start and stop the local server in one click, with the runtime bundled and a configurable port.
