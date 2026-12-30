@@ -214,7 +214,8 @@ export function LogcatPanel({ deviceId }: { deviceId: string }) {
                 title={link.uri}
                 onClick={() => void openDeepLinkUri(link.uri)}
               >
-                {link.uri}
+                <span style={styles.savedPlay}>▶</span>
+                <span style={styles.savedUriText}>{link.uri}</span>
               </button>
               <button
                 type="button"
@@ -376,8 +377,8 @@ const styles: Record<string, React.CSSProperties> = {
     padding: '6px 10px 0',
     display: 'flex',
     flexDirection: 'column',
-    gap: '2px',
-    maxHeight: '110px',
+    gap: '6px',
+    maxHeight: '150px',
     overflowY: 'auto',
   },
   savedTitle: {
@@ -389,21 +390,42 @@ const styles: Record<string, React.CSSProperties> = {
   },
   savedRow: {
     display: 'flex',
-    alignItems: 'center',
+    alignItems: 'stretch',
     gap: '2px',
+    background: 'var(--bg-secondary)',
+    border: '1px solid var(--border)',
+    borderRadius: '8px',
+    padding: '2px 4px 2px 2px',
   },
   savedUri: {
     flex: 1,
     minWidth: 0,
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
     textAlign: 'left',
-    padding: '3px 6px',
+    padding: '6px 8px',
     fontSize: '11px',
     fontFamily: 'var(--font-mono)',
     color: '#79c0ff',
     background: 'transparent',
     border: 'none',
-    borderRadius: '4px',
+    borderRadius: '6px',
     cursor: 'pointer',
+  },
+  savedPlay: {
+    flexShrink: 0,
+    width: '18px',
+    height: '18px',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    fontSize: '8px',
+    color: '#0d1117',
+    background: 'var(--accent, #3fb68b)',
+    borderRadius: '50%',
+  },
+  savedUriText: {
     overflow: 'hidden',
     textOverflow: 'ellipsis',
     whiteSpace: 'nowrap',
