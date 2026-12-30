@@ -449,6 +449,10 @@ export type Translation = {
     deepLinkPlaceholder: string;
     deepLinkOpen: string;
     deepLinkFailed: string;
+    deepLinkSave: string;
+    deepLinkSaved: string;
+    deepLinkEdit: string;
+    deepLinkRemove: string;
     decoding: string;
     noDevice: string;
     serverMissing: string;

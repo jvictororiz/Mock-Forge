@@ -11,6 +11,36 @@ import {
 const MAX_ENTRIES = 5000;
 const MAX_RENDERED = 600;
 const DEEP_LINK_HISTORY_KEY = 'mockforge.deepLinkHistory';
+const SAVED_DEEP_LINKS_KEY = 'mockforge.savedDeepLinks';
+
+interface SavedDeepLink {
+  id: string;
+  uri: string;
+}
+
+function readSavedDeepLinks(): SavedDeepLink[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SAVED_DEEP_LINKS_KEY) ?? 'null') as unknown;
+    if (Array.isArray(parsed)) {
+      return parsed.filter(
+        (v): v is SavedDeepLink =>
+          !!v && typeof v === 'object' && typeof (v as SavedDeepLink).id === 'string'
+          && typeof (v as SavedDeepLink).uri === 'string',
+      );
+    }
+  } catch {
+    // fall through to history migration
+  }
+  return readDeepLinkHistory().map((uri, index) => ({ id: `history-${index}`, uri }));
+}
+
+function persistSavedDeepLinks(links: SavedDeepLink[]): void {
+  try {
+    localStorage.setItem(SAVED_DEEP_LINKS_KEY, JSON.stringify(links));
+  } catch {
+    // persistence is best-effort
+  }
+}
 
 const LEVEL_COLORS: Record<LogcatLevel, string> = {
   V: '#8b949e',
@@ -42,7 +72,8 @@ export function LogcatPanel({ deviceId }: { deviceId: string }) {
   const [minLevel, setMinLevel] = useState<LogcatLevel>('V');
   const [view, setView] = useState<ViewMode>('log');
   const [deepLink, setDeepLink] = useState('');
-  const [deepLinkHistory, setDeepLinkHistory] = useState<string[]>(readDeepLinkHistory);
+  const [savedLinks, setSavedLinks] = useState<SavedDeepLink[]>(readSavedDeepLinks);
+  const [editingLinkId, setEditingLinkId] = useState<string | null>(null);
   const [deepLinkError, setDeepLinkError] = useState<string | null>(null);
   const pausedRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -112,22 +143,42 @@ export function LogcatPanel({ deviceId }: { deviceId: string }) {
     stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
   };
 
-  const openDeepLink = async () => {
-    const uri = deepLink.trim();
-    if (!uri) return;
+  const openDeepLinkUri = async (uri: string) => {
+    const trimmed = uri.trim();
+    if (!trimmed) return;
     setDeepLinkError(null);
-    const result = await window.mockforge.adb.openDeepLink(deviceId, uri);
+    const result = await window.mockforge.adb.openDeepLink(deviceId, trimmed);
     if (!result.success) {
       setDeepLinkError(result.error || t.mirror.deepLinkFailed);
+    }
+  };
+
+  const saveDeepLink = () => {
+    const uri = deepLink.trim();
+    if (!uri) return;
+    let next: SavedDeepLink[];
+    if (editingLinkId) {
+      next = savedLinks.map((link) => (link.id === editingLinkId ? { ...link, uri } : link));
+      setEditingLinkId(null);
+    } else if (savedLinks.some((link) => link.uri === uri)) {
       return;
+    } else {
+      next = [...savedLinks, { id: `${Date.now()}`, uri }];
     }
-    const history = [uri, ...deepLinkHistory.filter((h) => h !== uri)].slice(0, 10);
-    setDeepLinkHistory(history);
-    try {
-      localStorage.setItem(DEEP_LINK_HISTORY_KEY, JSON.stringify(history));
-    } catch {
-      // history is best-effort
-    }
+    setSavedLinks(next);
+    persistSavedDeepLinks(next);
+  };
+
+  const editSavedLink = (link: SavedDeepLink) => {
+    setEditingLinkId(link.id);
+    setDeepLink(link.uri);
+  };
+
+  const removeSavedLink = (id: string) => {
+    const next = savedLinks.filter((link) => link.id !== id);
+    setSavedLinks(next);
+    persistSavedDeepLinks(next);
+    if (editingLinkId === id) setEditingLinkId(null);
   };
 
   const rendered = filtered.slice(-MAX_RENDERED);
@@ -140,21 +191,51 @@ export function LogcatPanel({ deviceId }: { deviceId: string }) {
           value={deepLink}
           onChange={(e) => setDeepLink(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') void openDeepLink();
+            if (e.key === 'Enter') void openDeepLinkUri(deepLink);
           }}
           placeholder={t.mirror.deepLinkPlaceholder}
-          list="mockforge-deep-link-history"
           spellCheck={false}
         />
-        <datalist id="mockforge-deep-link-history">
-          {deepLinkHistory.map((uri) => (
-            <option key={uri} value={uri} />
-          ))}
-        </datalist>
-        <button type="button" style={styles.primaryButton} onClick={() => void openDeepLink()}>
+        <button type="button" style={styles.primaryButton} onClick={() => void openDeepLinkUri(deepLink)}>
           {t.mirror.deepLinkOpen}
         </button>
+        <button type="button" style={styles.toolButton} onClick={saveDeepLink}>
+          {t.mirror.deepLinkSave}
+        </button>
       </div>
+      {savedLinks.length > 0 ? (
+        <div style={styles.savedLinks}>
+          <span style={styles.savedTitle}>{t.mirror.deepLinkSaved}</span>
+          {savedLinks.map((link) => (
+            <div key={link.id} style={styles.savedRow}>
+              <button
+                type="button"
+                style={styles.savedUri}
+                title={link.uri}
+                onClick={() => void openDeepLinkUri(link.uri)}
+              >
+                {link.uri}
+              </button>
+              <button
+                type="button"
+                style={styles.savedAction}
+                title={t.mirror.deepLinkEdit}
+                onClick={() => editSavedLink(link)}
+              >
+                ✎
+              </button>
+              <button
+                type="button"
+                style={styles.savedAction}
+                title={t.mirror.deepLinkRemove}
+                onClick={() => removeSavedLink(link.id)}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : null}
       {deepLinkError ? <div style={styles.error}>{deepLinkError}</div> : null}
 
       <div style={styles.toolbar}>
@@ -288,6 +369,52 @@ const styles: Record<string, React.CSSProperties> = {
     borderRadius: '4px',
     fontSize: '12px',
     fontWeight: 600,
+    cursor: 'pointer',
+    flexShrink: 0,
+  },
+  savedLinks: {
+    padding: '6px 10px 0',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '2px',
+    maxHeight: '110px',
+    overflowY: 'auto',
+  },
+  savedTitle: {
+    fontSize: '10px',
+    fontWeight: 600,
+    color: 'var(--text-muted)',
+    textTransform: 'uppercase',
+    letterSpacing: '0.5px',
+  },
+  savedRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '2px',
+  },
+  savedUri: {
+    flex: 1,
+    minWidth: 0,
+    textAlign: 'left',
+    padding: '3px 6px',
+    fontSize: '11px',
+    fontFamily: 'var(--font-mono)',
+    color: '#79c0ff',
+    background: 'transparent',
+    border: 'none',
+    borderRadius: '4px',
+    cursor: 'pointer',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
+  savedAction: {
+    padding: '2px 6px',
+    fontSize: '12px',
+    color: 'var(--text-muted)',
+    background: 'transparent',
+    border: 'none',
+    borderRadius: '4px',
     cursor: 'pointer',
     flexShrink: 0,
   },
