@@ -433,6 +433,7 @@ export type Translation = {
     hideShort: string;
     connecting: string;
     streaming: string;
+    keyboardHint: string;
     decoding: string;
     noDevice: string;
     serverMissing: string;

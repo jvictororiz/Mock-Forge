@@ -184,6 +184,13 @@ export interface MirrorTouchInput {
   screenHeight: number;
 }
 
+export interface MirrorKeyInput {
+  action: 'down' | 'up';
+  keycode: number;
+  repeat?: number;
+  metaState?: number;
+}
+
 export interface MirrorScrollInput {
   x: number;
   y: number;

@@ -70,6 +70,7 @@ const api: MockForgeAPI = {
     injectTouch: (input) => ipcRenderer.invoke('mirror:inject-touch', input),
     injectScroll: (input) => ipcRenderer.invoke('mirror:inject-scroll', input),
     injectText: (text) => ipcRenderer.invoke('mirror:inject-text', text),
+    injectKey: (input) => ipcRenderer.invoke('mirror:inject-key', input),
     copyScreenshot: (pngBase64) => ipcRenderer.invoke('mirror:copy-screenshot', pngBase64),
     saveScreenshot: (pngBase64, defaultName) => ipcRenderer.invoke('mirror:save-screenshot', pngBase64, defaultName),
     copyRecording: (data, mimeType, defaultName) => ipcRenderer.invoke('mirror:copy-recording', data, mimeType, defaultName),

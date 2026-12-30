@@ -1,4 +1,4 @@
-import type { Environment, Route, CapturedRequest, ServerStatus, AdbDevice, MockKind, MirrorStatus, MirrorTouchInput, MirrorScrollInput, MirrorCaptureResult } from './types';
+import type { Environment, Route, CapturedRequest, ServerStatus, AdbDevice, MockKind, MirrorStatus, MirrorTouchInput, MirrorScrollInput, MirrorKeyInput, MirrorCaptureResult } from './types';
 import type { EnvironmentChangedPayload, EnvironmentSaveResult } from './mcpBridge';
 import type { AppUpdateCheckResult } from './appUpdate';
 import type { ConsumerPlatform } from './consumerUtils';
@@ -68,6 +68,7 @@ export interface MockForgeAPI {
     injectTouch: (input: MirrorTouchInput) => Promise<{ success: boolean }>;
     injectScroll: (input: MirrorScrollInput) => Promise<{ success: boolean }>;
     injectText: (text: string) => Promise<{ success: boolean }>;
+    injectKey: (input: MirrorKeyInput) => Promise<{ success: boolean }>;
     copyScreenshot: (pngBase64: string) => Promise<{ success: boolean; error?: string }>;
     saveScreenshot: (pngBase64: string, defaultName?: string) => Promise<MirrorCaptureResult>;
     copyRecording: (data: ArrayBuffer, mimeType: string, defaultName?: string) => Promise<{ success: boolean; error?: string }>;
