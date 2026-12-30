@@ -70,8 +70,9 @@ jobs:
       matrix:
         include:
           # Pinned: macos-latest arm64 jobs queued 15+ minutes and were
-          # cancelled by GitHub during the 0.8.1 release (2026-12-30).
-          - os: macos-14
+          # cancelled by GitHub during the 0.8.1 release (2026-12-30);
+          # macos-14 is no longer supported.
+          - os: macos-15
             arch: arm64
           # Last free Intel image. macos-13 was removed, so that job queued forever.
           - os: macos-15-intel
