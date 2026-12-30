@@ -7,7 +7,7 @@
 
 Visual, offline desktop manager for [MockServer](https://www.mock-server.com/) — create, edit and inspect API mocks in a desktop interface (Windows and macOS), with no account and no cloud service. Everything runs on your machine.
 
-<!-- TODO: add a screenshot or GIF of the app here, e.g. docs/screenshot.png -->
+![MockForge editor with mock routes and a response body](docs/screenshot.png)
 
 ## Features
 
