@@ -777,6 +777,10 @@ ipcMain.handle('mirror:inject-text', async (_e, text: string) => {
   return scrcpyMirrorService.injectText(text);
 });
 
+ipcMain.handle('mirror:inject-key', async (_e, input) => {
+  return scrcpyMirrorService.injectKey(input);
+});
+
 function ensureParentDirectory(filePath: string): void {
   mkdirSync(dirname(filePath), { recursive: true });
 }

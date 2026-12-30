@@ -3,6 +3,7 @@ import { useAppStore } from '../stores/appStore';
 import { H264WebCodecsRenderer } from '../utils/h264WebCodecsDecoder';
 import { mapClientPointToMirror } from '../utils/mirrorPointerMap';
 import { computeMirrorIdealWidth } from '../utils/mirrorIdealWidth';
+import { mirrorKeyActionForKeyDown, mirrorKeycodeForKeyUp } from '../../shared/mirrorKeyboard';
 import { useI18n } from '../hooks/useI18n';
 import { MirrorCaptureToolbar } from './MirrorCaptureToolbar';
 import { DraggablePanelHeader } from './DraggablePanelHeader';
@@ -189,12 +190,31 @@ export function DeviceMirrorPanel({
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
-      const isPaste =
-        (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'v' && !event.shiftKey;
-      if (!isPaste) return;
+      const action = mirrorKeyActionForKeyDown(event);
+      if (!action) return;
       event.preventDefault();
-      if (pasteHandledRef.current) return;
-      void navigator.clipboard.readText().then(injectPastedText).catch(() => {});
+      if (action.type === 'paste') {
+        if (pasteHandledRef.current) return;
+        void navigator.clipboard.readText().then(injectPastedText).catch(() => {});
+        return;
+      }
+      if (action.type === 'text') {
+        void window.mockforge.mirror.injectText(action.text);
+        return;
+      }
+      void window.mockforge.mirror.injectKey({
+        action: 'down',
+        keycode: action.keycode,
+        repeat: event.repeat ? 1 : 0,
+        metaState: action.metaState,
+      });
+    };
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      const keycode = mirrorKeycodeForKeyUp(event);
+      if (keycode === null) return;
+      event.preventDefault();
+      void window.mockforge.mirror.injectKey({ action: 'up', keycode });
     };
 
     canvas.addEventListener('pointerdown', onPointerDown);
@@ -204,6 +224,7 @@ export function DeviceMirrorPanel({
     canvas.addEventListener('wheel', onWheel, { passive: false });
     canvas.addEventListener('paste', onPaste);
     canvas.addEventListener('keydown', onKeyDown);
+    canvas.addEventListener('keyup', onKeyUp);
 
     return () => {
       canvas.removeEventListener('pointerdown', onPointerDown);
@@ -213,6 +234,7 @@ export function DeviceMirrorPanel({
       canvas.removeEventListener('wheel', onWheel);
       canvas.removeEventListener('paste', onPaste);
       canvas.removeEventListener('keydown', onKeyDown);
+      canvas.removeEventListener('keyup', onKeyUp);
       pointerDownRef.current = false;
     };
   }, [activeDevice?.id, hasRenderedFrame, status.state]);
@@ -224,7 +246,7 @@ export function DeviceMirrorPanel({
     if (!activeDevice) return t.mirror.noDevice;
     if (status.state === 'starting') return t.mirror.connecting;
     if (status.state === 'streaming' && !hasRenderedFrame) return t.mirror.decoding;
-    if (status.state === 'streaming') return t.mirror.streaming;
+    if (status.state === 'streaming') return `${t.mirror.streaming} · ${t.mirror.keyboardHint}`;
     if (status.state === 'error') return status.error ?? t.mirror.startFailed;
     return t.mirror.connecting;
   })();
@@ -265,6 +287,7 @@ export function DeviceMirrorPanel({
               outline: 'none',
             }}
             aria-label={t.mirror.title}
+            title={t.mirror.keyboardHint}
           />
         ) : (
           <div style={styles.placeholder}>{statusLabel}</div>

@@ -466,6 +466,7 @@ export const en: Translation = {
     hideShort: 'Hide mirror',
     connecting: 'Connecting…',
     streaming: 'Live',
+    keyboardHint: 'click the screen and type — keys go to the device',
     decoding: 'Decoding video…',
     noDevice: 'Connect an Android device via ADB to mirror its screen.',
     downloadingServer: 'Downloading scrcpy-server…',

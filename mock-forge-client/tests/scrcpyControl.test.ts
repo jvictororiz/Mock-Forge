@@ -10,6 +10,7 @@ import {
   createMirrorScid,
   isValidMirrorScidHex,
   parseMirrorScidHex,
+  serializeInjectKeycode,
   serializeInjectScroll,
   serializeInjectText,
   serializeInjectTouch,
@@ -18,6 +19,18 @@ import {
 } from '../shared/scrcpyControl';
 
 describe('scrcpyControl', () => {
+  it('serializes inject keycode messages', () => {
+    const down = serializeInjectKeycode({ action: 0, keycode: 67, repeat: 0, metaState: 0 });
+    expect(down.length).toBe(14);
+    expect(Array.from(down)).toEqual([0, 0, 0, 0, 0, 67, 0, 0, 0, 0, 0, 0, 0, 0]);
+
+    const up = serializeInjectKeycode({ action: 1, keycode: 29, metaState: 0x1000 });
+    expect(up[0]).toBe(0);
+    expect(up[1]).toBe(1);
+    expect(new DataView(up.buffer).getInt32(2, false)).toBe(29);
+    expect(new DataView(up.buffer).getInt32(10, false)).toBe(0x1000);
+  });
+
   it('serializes inject touch messages', () => {
     const down = serializeInjectTouch({
       action: MOTION_ACTION_DOWN,

@@ -466,6 +466,7 @@ export const pt: Translation = {
     hideShort: 'Ocultar espelho',
     connecting: 'Conectando…',
     streaming: 'Ao vivo',
+    keyboardHint: 'clique na tela e digite — o teclado vai pro device',
     decoding: 'Decodificando vídeo…',
     noDevice: 'Conecte um device Android via ADB para espelhar a tela.',
     downloadingServer: 'Baixando scrcpy-server…',

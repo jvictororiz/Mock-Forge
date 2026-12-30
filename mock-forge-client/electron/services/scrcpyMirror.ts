@@ -16,13 +16,16 @@ import {
   MOTION_ACTION_MOVE,
   MOTION_ACTION_UP,
   MOTION_BUTTON_PRIMARY,
+  KEY_ACTION_DOWN,
+  KEY_ACTION_UP,
+  serializeInjectKeycode,
   serializeInjectScroll,
   serializeInjectText,
   serializeInjectTouch,
   createMirrorScid,
   socketNameForScid,
 } from '../../shared/scrcpyControl';
-import type { MirrorRuntimeState, MirrorScrollInput, MirrorStatus, MirrorTouchInput } from '../../shared/types';
+import type { MirrorKeyInput, MirrorRuntimeState, MirrorScrollInput, MirrorStatus, MirrorTouchInput } from '../../shared/types';
 
 const SERVER_REMOTE_PATH = '/data/local/tmp/mockforge-scrcpy-server.jar';
 const LEGACY_SOCKET_NAME = 'scrcpy';
@@ -421,6 +424,19 @@ class ScrcpyMirrorService {
     }
 
     return this.writeControlPayload(serializeInjectText(normalized));
+  }
+
+  injectKey(input: MirrorKeyInput): { success: boolean } {
+    if (!this.controlSocket || this.controlSocket.destroyed || this.state !== 'streaming') {
+      return { success: false };
+    }
+
+    return this.writeControlPayload(serializeInjectKeycode({
+      action: input.action === 'down' ? KEY_ACTION_DOWN : KEY_ACTION_UP,
+      keycode: input.keycode,
+      repeat: input.repeat ?? 0,
+      metaState: input.metaState ?? 0,
+    }));
   }
 
   private writeControlPayload(payload: Uint8Array): { success: boolean } {

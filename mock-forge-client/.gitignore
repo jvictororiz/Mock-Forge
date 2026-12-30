@@ -14,3 +14,4 @@ release/
 resources/mockserver/*.jar
 resources/jre/
 .icon-venv/
+mockserver-ca.pem

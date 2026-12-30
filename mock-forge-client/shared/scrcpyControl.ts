@@ -1,3 +1,4 @@
+export const SCRCPY_CONTROL_MSG_INJECT_KEYCODE = 0;
 export const SCRCPY_CONTROL_MSG_INJECT_TEXT = 1;
 export const SCRCPY_CONTROL_MSG_INJECT_TOUCH = 2;
 export const SCRCPY_CONTROL_MSG_INJECT_SCROLL = 3;
@@ -76,6 +77,27 @@ export function truncateUtf8(text: string, maxBytes: number): string {
   }
 
   return new TextDecoder().decode(bytes.subarray(0, end));
+}
+
+export const KEY_ACTION_DOWN = 0;
+export const KEY_ACTION_UP = 1;
+
+export interface ScrcpyKeycodeInput {
+  action: number;
+  keycode: number;
+  repeat?: number;
+  metaState?: number;
+}
+
+export function serializeInjectKeycode(input: ScrcpyKeycodeInput): Uint8Array {
+  const buf = new Uint8Array(14);
+  const view = new DataView(buf.buffer);
+  buf[0] = SCRCPY_CONTROL_MSG_INJECT_KEYCODE;
+  buf[1] = input.action;
+  view.setInt32(2, input.keycode, false);
+  view.setInt32(6, input.repeat ?? 0, false);
+  view.setInt32(10, input.metaState ?? 0, false);
+  return buf;
 }
 
 export function serializeInjectText(text: string): Uint8Array {
