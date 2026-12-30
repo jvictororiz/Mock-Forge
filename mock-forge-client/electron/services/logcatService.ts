@@ -1,0 +1,132 @@
+import { execFile, spawn, type ChildProcess } from 'child_process';
+import { parseLogcatLine, type LogcatEntry } from '../../shared/logcat';
+import { resolveAdbPath } from '../utils/adbPath';
+import { getShellEnv } from '../utils/shellEnv';
+
+const BATCH_MS = 120;
+const MAX_BATCH = 500;
+
+type EntriesListener = (entries: LogcatEntry[]) => void;
+
+class LogcatService {
+  private proc: ChildProcess | null = null;
+  private deviceId: string | null = null;
+  private buffer = '';
+  private pending: LogcatEntry[] = [];
+  private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  private nextId = 1;
+  private listener: EntriesListener | null = null;
+
+  onEntries(listener: EntriesListener): void {
+    this.listener = listener;
+  }
+
+  start(deviceId: string): { success: boolean; error?: string } {
+    if (this.proc && this.deviceId === deviceId) {
+      return { success: true };
+    }
+    this.stop();
+
+    const adb = resolveAdbPath() ?? 'adb';
+    try {
+      // -T 1: only new lines, no replay of the whole device buffer.
+      this.proc = spawn(adb, ['-s', deviceId, 'logcat', '-v', 'threadtime', '-T', '1'], {
+        env: getShellEnv(),
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (error) {
+      return { success: false, error: (error as Error).message };
+    }
+    this.deviceId = deviceId;
+    this.buffer = '';
+
+    this.proc.stdout?.setEncoding('utf8');
+    this.proc.stdout?.on('data', (chunk: string) => this.consume(chunk));
+    this.proc.on('exit', () => {
+      this.proc = null;
+      this.deviceId = null;
+    });
+    this.proc.on('error', () => {
+      this.proc = null;
+      this.deviceId = null;
+    });
+
+    return { success: true };
+  }
+
+  stop(): { success: boolean } {
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+    this.pending = [];
+    if (this.proc) {
+      this.proc.removeAllListeners();
+      this.proc.kill();
+      this.proc = null;
+    }
+    this.deviceId = null;
+    return { success: true };
+  }
+
+  private consume(chunk: string): void {
+    this.buffer += chunk;
+    const lines = this.buffer.split('\n');
+    this.buffer = lines.pop() ?? '';
+    for (const line of lines) {
+      const entry = parseLogcatLine(line.replace(/\r$/, ''), this.nextId);
+      if (entry) {
+        this.nextId += 1;
+        this.pending.push(entry);
+      }
+    }
+    if (this.pending.length >= MAX_BATCH) {
+      this.flush();
+    } else if (this.pending.length > 0 && !this.flushTimer) {
+      this.flushTimer = setTimeout(() => this.flush(), BATCH_MS);
+    }
+  }
+
+  private flush(): void {
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+    if (this.pending.length === 0) return;
+    const entries = this.pending;
+    this.pending = [];
+    this.listener?.(entries);
+  }
+}
+
+export const logcatService = new LogcatService();
+
+export function openDeepLink(
+  deviceId: string,
+  uri: string,
+): Promise<{ success: boolean; error?: string; output?: string }> {
+  const trimmed = uri.trim();
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed) && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    return Promise.resolve({ success: false, error: 'Invalid URI: expected scheme://…' });
+  }
+  const adb = resolveAdbPath() ?? 'adb';
+  return new Promise((resolve) => {
+    execFile(
+      adb,
+      ['-s', deviceId, 'shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', trimmed],
+      { env: getShellEnv(), timeout: 15_000 },
+      (error, stdout, stderr) => {
+        const output = `${stdout ?? ''}${stderr ?? ''}`.trim();
+        if (error || /Error|Exception/i.test(output)) {
+          resolve({
+            success: false,
+            error: output || (error as Error)?.message || 'Failed to open deep link',
+            output,
+          });
+          return;
+        }
+        resolve({ success: true, output });
+      },
+    );
+  });
+}

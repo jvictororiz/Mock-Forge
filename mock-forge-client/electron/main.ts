@@ -16,6 +16,7 @@ import type { Environment, Route, CapturedRequest, MockKind } from '../shared/ty
 import { logAdbReverse } from './adbReverseLog';
 import { setupAdbReverse, removeAdbReverse, getAdbStatus, connectAdbDevice, setupReverseForDevice, listAdbDevices } from './services/adbReverse';
 import { scrcpyMirrorService, getMirrorStatus } from './services/scrcpyMirror';
+import { logcatService, openDeepLink } from './services/logcatService';
 import { copyMediaFileToClipboard } from './utils/mirrorCaptureClipboard';
 import { DEFAULT_PORT } from '../shared/constants';
 import { applyEnvironmentMutation } from '../shared/environmentMutations';
@@ -116,6 +117,12 @@ let activeAdbDevice: string | null = null;
 scrcpyMirrorService.onChunk((chunk) => {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('mirror:chunk', chunk);
+  }
+});
+
+logcatService.onEntries((entries) => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('logcat:entries', entries);
   }
 });
 
@@ -779,6 +786,18 @@ ipcMain.handle('mirror:inject-text', async (_e, text: string) => {
 
 ipcMain.handle('mirror:inject-key', async (_e, input) => {
   return scrcpyMirrorService.injectKey(input);
+});
+
+ipcMain.handle('logcat:start', async (_e, deviceId: string) => {
+  return logcatService.start(deviceId);
+});
+
+ipcMain.handle('logcat:stop', async () => {
+  return logcatService.stop();
+});
+
+ipcMain.handle('adb:open-deep-link', async (_e, deviceId: string, uri: string) => {
+  return openDeepLink(deviceId, uri);
 });
 
 function ensureParentDirectory(filePath: string): void {

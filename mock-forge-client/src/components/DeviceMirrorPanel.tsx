@@ -6,6 +6,7 @@ import { computeMirrorIdealWidth } from '../utils/mirrorIdealWidth';
 import { mirrorKeyActionForKeyDown, mirrorKeycodeForKeyUp } from '../../shared/mirrorKeyboard';
 import { useI18n } from '../hooks/useI18n';
 import { MirrorCaptureToolbar } from './MirrorCaptureToolbar';
+import { LogcatPanel } from './LogcatPanel';
 import { DraggablePanelHeader } from './DraggablePanelHeader';
 import type { MirrorStatus, MirrorTouchInput } from '../../shared/types';
 
@@ -36,6 +37,7 @@ export function DeviceMirrorPanel({
   }));
   const [webCodecsSupported, setWebCodecsSupported] = useState(true);
   const [hasRenderedFrame, setHasRenderedFrame] = useState(false);
+  const [tab, setTab] = useState<'mirror' | 'logcat'>('mirror');
   const pointerDownRef = useRef(false);
   const pasteHandledRef = useRef(false);
 
@@ -275,7 +277,26 @@ export function DeviceMirrorPanel({
           </button>
         </div>
       </DraggablePanelHeader>
-      <div ref={viewportRef} style={styles.viewport}>
+      <div style={styles.tabs}>
+        <button
+          type="button"
+          style={{ ...styles.tabButton, ...(tab === 'mirror' ? styles.tabActive : {}) }}
+          onClick={() => setTab('mirror')}
+        >
+          {t.mirror.tabMirror}
+        </button>
+        <button
+          type="button"
+          style={{ ...styles.tabButton, ...(tab === 'logcat' ? styles.tabActive : {}) }}
+          onClick={() => setTab('logcat')}
+        >
+          {t.mirror.tabLogcat}
+        </button>
+      </div>
+      <div
+        ref={viewportRef}
+        style={{ ...styles.viewport, display: tab === 'mirror' ? 'flex' : 'none' }}
+      >
         {webCodecsSupported && activeDevice ? (
           <canvas
             ref={canvasRef}
@@ -293,6 +314,13 @@ export function DeviceMirrorPanel({
           <div style={styles.placeholder}>{statusLabel}</div>
         )}
       </div>
+      {tab === 'logcat' ? (
+        activeDevice ? (
+          <LogcatPanel deviceId={activeDevice.id} />
+        ) : (
+          <div style={styles.placeholder}>{t.mirror.noDevice}</div>
+        )
+      ) : null}
       {activeDevice ? (
         <div style={styles.footer} title={activeDevice.id}>
           {activeDevice.name ?? activeDevice.id}
@@ -351,6 +379,27 @@ const styles: Record<string, React.CSSProperties> = {
     flexShrink: 0,
     lineHeight: 1,
     fontSize: '16px',
+  },
+  tabs: {
+    display: 'flex',
+    gap: '4px',
+    padding: '6px 10px 0',
+    flexShrink: 0,
+  },
+  tabButton: {
+    padding: '5px 12px',
+    fontSize: '11px',
+    background: 'var(--bg-secondary)',
+    color: 'var(--text-muted)',
+    border: '1px solid var(--border)',
+    borderRadius: '4px',
+    cursor: 'pointer',
+  },
+  tabActive: {
+    background: 'var(--accent)',
+    color: '#fff',
+    borderColor: 'var(--accent)',
+    fontWeight: 600,
   },
   viewport: {
     flex: 1,

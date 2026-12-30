@@ -1,6 +1,7 @@
 import type { Environment, Route, CapturedRequest, ServerStatus, AdbDevice, MockKind, MirrorStatus, MirrorTouchInput, MirrorScrollInput, MirrorKeyInput, MirrorCaptureResult } from './types';
 import type { EnvironmentChangedPayload, EnvironmentSaveResult } from './mcpBridge';
 import type { AppUpdateCheckResult } from './appUpdate';
+import type { LogcatEntry } from './logcat';
 import type { ConsumerPlatform } from './consumerUtils';
 import type { EnvironmentSnapshot, TrafficSession, TrafficSessionMeta } from './sessionTypes';
 import type { SessionComparison, CompareOptions } from './comparisonTypes';
@@ -60,6 +61,12 @@ export interface MockForgeAPI {
     connect: (address: string) => Promise<{ success: boolean; error?: string }>;
     connectDevice: (deviceId: string) => Promise<{ success: boolean; deviceId?: string; error?: string }>;
     setup: () => Promise<{ success: boolean; devices?: string[]; error?: string }>;
+    openDeepLink: (deviceId: string, uri: string) => Promise<{ success: boolean; error?: string; output?: string }>;
+  };
+  logcat: {
+    start: (deviceId: string) => Promise<{ success: boolean; error?: string }>;
+    stop: () => Promise<{ success: boolean }>;
+    onEntries: (callback: (entries: LogcatEntry[]) => void) => () => void;
   };
   mirror: {
     status: () => Promise<MirrorStatus>;

@@ -1,0 +1,456 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useI18n } from '../hooks/useI18n';
+import {
+  LOGCAT_LEVEL_ORDER,
+  extractAnalyticsEvent,
+  type AnalyticsEvent,
+  type LogcatEntry,
+  type LogcatLevel,
+} from '../../shared/logcat';
+
+const MAX_ENTRIES = 5000;
+const MAX_RENDERED = 600;
+const DEEP_LINK_HISTORY_KEY = 'mockforge.deepLinkHistory';
+
+const LEVEL_COLORS: Record<LogcatLevel, string> = {
+  V: '#8b949e',
+  D: '#79c0ff',
+  I: '#3fb950',
+  W: '#d29922',
+  E: '#f85149',
+  F: '#ff7b72',
+  S: '#8b949e',
+};
+
+type ViewMode = 'log' | 'analytics';
+
+function readDeepLinkHistory(): string[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(DEEP_LINK_HISTORY_KEY) ?? '[]') as unknown;
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function LogcatPanel({ deviceId }: { deviceId: string }) {
+  const { t } = useI18n();
+  const [entries, setEntries] = useState<LogcatEntry[]>([]);
+  const [paused, setPaused] = useState(false);
+  const [search, setSearch] = useState('');
+  const [tagFilter, setTagFilter] = useState('');
+  const [minLevel, setMinLevel] = useState<LogcatLevel>('V');
+  const [view, setView] = useState<ViewMode>('log');
+  const [deepLink, setDeepLink] = useState('');
+  const [deepLinkHistory, setDeepLinkHistory] = useState<string[]>(readDeepLinkHistory);
+  const [deepLinkError, setDeepLinkError] = useState<string | null>(null);
+  const pausedRef = useRef(false);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
+
+  useEffect(() => {
+    pausedRef.current = paused;
+  }, [paused]);
+
+  useEffect(() => {
+    setEntries([]);
+    const unsubscribe = window.mockforge.logcat.onEntries((batch) => {
+      if (pausedRef.current) return;
+      setEntries((prev) => {
+        const next = prev.length + batch.length > MAX_ENTRIES
+          ? [...prev.slice(prev.length + batch.length - MAX_ENTRIES), ...batch]
+          : [...prev, ...batch];
+        return next;
+      });
+    });
+    void window.mockforge.logcat.start(deviceId);
+    return () => {
+      unsubscribe();
+      void window.mockforge.logcat.stop();
+    };
+  }, [deviceId]);
+
+  const analyticsEvents = useMemo<AnalyticsEvent[]>(() => {
+    const events: AnalyticsEvent[] = [];
+    for (const entry of entries) {
+      const event = extractAnalyticsEvent(entry);
+      if (event) events.push(event);
+    }
+    return events;
+  }, [entries]);
+
+  const filtered = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    const tagNeedle = tagFilter.trim().toLowerCase();
+    const min = LOGCAT_LEVEL_ORDER[minLevel];
+    return entries.filter((entry) => {
+      if (LOGCAT_LEVEL_ORDER[entry.level] < min) return false;
+      if (tagNeedle && !entry.tag.toLowerCase().includes(tagNeedle)) return false;
+      if (needle && !`${entry.tag} ${entry.message}`.toLowerCase().includes(needle)) return false;
+      return true;
+    });
+  }, [entries, search, tagFilter, minLevel]);
+
+  const visibleAnalytics = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    if (!needle) return analyticsEvents;
+    return analyticsEvents.filter((event) =>
+      `${event.source} ${event.name} ${JSON.stringify(event.params)}`.toLowerCase().includes(needle),
+    );
+  }, [analyticsEvents, search]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el && stickToBottomRef.current && !paused) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [filtered, visibleAnalytics, paused, view]);
+
+  const onScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  };
+
+  const openDeepLink = async () => {
+    const uri = deepLink.trim();
+    if (!uri) return;
+    setDeepLinkError(null);
+    const result = await window.mockforge.adb.openDeepLink(deviceId, uri);
+    if (!result.success) {
+      setDeepLinkError(result.error || t.mirror.deepLinkFailed);
+      return;
+    }
+    const history = [uri, ...deepLinkHistory.filter((h) => h !== uri)].slice(0, 10);
+    setDeepLinkHistory(history);
+    try {
+      localStorage.setItem(DEEP_LINK_HISTORY_KEY, JSON.stringify(history));
+    } catch {
+      // history is best-effort
+    }
+  };
+
+  const rendered = filtered.slice(-MAX_RENDERED);
+
+  return (
+    <div style={styles.panel}>
+      <div style={styles.deepLinkRow}>
+        <input
+          style={styles.deepLinkInput}
+          value={deepLink}
+          onChange={(e) => setDeepLink(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') void openDeepLink();
+          }}
+          placeholder={t.mirror.deepLinkPlaceholder}
+          list="mockforge-deep-link-history"
+          spellCheck={false}
+        />
+        <datalist id="mockforge-deep-link-history">
+          {deepLinkHistory.map((uri) => (
+            <option key={uri} value={uri} />
+          ))}
+        </datalist>
+        <button type="button" style={styles.primaryButton} onClick={() => void openDeepLink()}>
+          {t.mirror.deepLinkOpen}
+        </button>
+      </div>
+      {deepLinkError ? <div style={styles.error}>{deepLinkError}</div> : null}
+
+      <div style={styles.toolbar}>
+        <div style={styles.viewToggle}>
+          <button
+            type="button"
+            style={{ ...styles.toggleButton, ...(view === 'log' ? styles.toggleActive : {}) }}
+            onClick={() => setView('log')}
+          >
+            {t.mirror.tabLogcat}
+          </button>
+          <button
+            type="button"
+            style={{ ...styles.toggleButton, ...(view === 'analytics' ? styles.toggleActive : {}) }}
+            onClick={() => setView('analytics')}
+          >
+            {t.mirror.logcatAnalytics}
+            {analyticsEvents.length > 0 ? ` (${analyticsEvents.length})` : ''}
+          </button>
+        </div>
+        <input
+          style={styles.searchInput}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder={t.mirror.logcatSearch}
+          spellCheck={false}
+        />
+      </div>
+      {view === 'log' ? (
+        <div style={styles.toolbar}>
+          <input
+            style={styles.tagInput}
+            value={tagFilter}
+            onChange={(e) => setTagFilter(e.target.value)}
+            placeholder={t.mirror.logcatTagFilter}
+            spellCheck={false}
+          />
+          <select
+            style={styles.levelSelect}
+            value={minLevel}
+            onChange={(e) => setMinLevel(e.target.value as LogcatLevel)}
+          >
+            <option value="V">{t.mirror.logcatAllLevels}</option>
+            <option value="D">Debug+</option>
+            <option value="I">Info+</option>
+            <option value="W">Warn+</option>
+            <option value="E">Error+</option>
+          </select>
+          <button type="button" style={styles.toolButton} onClick={() => setPaused((p) => !p)}>
+            {paused ? t.mirror.logcatResume : t.mirror.logcatPause}
+          </button>
+          <button type="button" style={styles.toolButton} onClick={() => setEntries([])}>
+            {t.mirror.logcatClear}
+          </button>
+          <span style={styles.count}>{filtered.length}</span>
+        </div>
+      ) : null}
+
+      <div ref={scrollRef} style={styles.scroll} onScroll={onScroll}>
+        {view === 'log' ? (
+          rendered.length === 0 ? (
+            <div style={styles.empty}>{t.mirror.logcatEmpty}</div>
+          ) : (
+            rendered.map((entry) => (
+              <div key={entry.id} style={styles.row} title={entry.raw}>
+                <span style={styles.time}>{entry.time}</span>
+                <span style={{ ...styles.level, color: LEVEL_COLORS[entry.level] }}>
+                  {entry.level}
+                </span>
+                <span style={styles.tag}>{entry.tag}</span>
+                <span style={styles.message}>{entry.message}</span>
+              </div>
+            ))
+          )
+        ) : visibleAnalytics.length === 0 ? (
+          <div style={styles.empty}>{t.mirror.logcatNoAnalytics}</div>
+        ) : (
+          visibleAnalytics.slice(-MAX_RENDERED).map((event) => (
+            <div key={event.entryId} style={styles.eventCard} title={event.raw}>
+              <div style={styles.eventHeader}>
+                <span style={styles.eventName}>{event.name}</span>
+                <span style={styles.eventSource}>{event.source}</span>
+                <span style={styles.time}>{event.time}</span>
+              </div>
+              {Object.keys(event.params).length > 0 ? (
+                <div style={styles.params}>
+                  {Object.entries(event.params).map(([key, value]) => (
+                    <span key={key} style={styles.param}>
+                      <span style={styles.paramKey}>{key}</span>={value}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+const styles: Record<string, React.CSSProperties> = {
+  panel: {
+    display: 'flex',
+    flexDirection: 'column',
+    flex: 1,
+    minHeight: 0,
+    background: '#0d1117',
+  },
+  deepLinkRow: {
+    display: 'flex',
+    gap: '6px',
+    padding: '8px 10px 0',
+  },
+  deepLinkInput: {
+    flex: 1,
+    minWidth: 0,
+    padding: '6px 8px',
+    fontSize: '12px',
+    fontFamily: 'var(--font-mono)',
+    background: 'var(--bg-secondary)',
+    color: 'var(--text-primary)',
+    border: '1px solid var(--border)',
+    borderRadius: '4px',
+  },
+  primaryButton: {
+    padding: '6px 12px',
+    background: 'var(--accent)',
+    color: '#fff',
+    border: 'none',
+    borderRadius: '4px',
+    fontSize: '12px',
+    fontWeight: 600,
+    cursor: 'pointer',
+    flexShrink: 0,
+  },
+  error: {
+    padding: '6px 10px 0',
+    fontSize: '11px',
+    color: '#f85149',
+    wordBreak: 'break-word',
+  },
+  toolbar: {
+    display: 'flex',
+    gap: '6px',
+    alignItems: 'center',
+    padding: '8px 10px 0',
+  },
+  viewToggle: {
+    display: 'flex',
+    border: '1px solid var(--border)',
+    borderRadius: '4px',
+    overflow: 'hidden',
+    flexShrink: 0,
+  },
+  toggleButton: {
+    padding: '5px 10px',
+    fontSize: '11px',
+    background: 'var(--bg-secondary)',
+    color: 'var(--text-muted)',
+    border: 'none',
+    cursor: 'pointer',
+  },
+  toggleActive: {
+    background: 'var(--accent)',
+    color: '#fff',
+    fontWeight: 600,
+  },
+  searchInput: {
+    flex: 1,
+    minWidth: 0,
+    padding: '5px 8px',
+    fontSize: '12px',
+    background: 'var(--bg-secondary)',
+    color: 'var(--text-primary)',
+    border: '1px solid var(--border)',
+    borderRadius: '4px',
+  },
+  tagInput: {
+    width: '90px',
+    padding: '5px 8px',
+    fontSize: '12px',
+    background: 'var(--bg-secondary)',
+    color: 'var(--text-primary)',
+    border: '1px solid var(--border)',
+    borderRadius: '4px',
+  },
+  levelSelect: {
+    padding: '5px 4px',
+    fontSize: '11px',
+    background: 'var(--bg-secondary)',
+    color: 'var(--text-primary)',
+    border: '1px solid var(--border)',
+    borderRadius: '4px',
+  },
+  toolButton: {
+    padding: '5px 8px',
+    fontSize: '11px',
+    background: 'var(--bg-secondary)',
+    color: 'var(--text-muted)',
+    border: '1px solid var(--border)',
+    borderRadius: '4px',
+    cursor: 'pointer',
+    flexShrink: 0,
+  },
+  count: {
+    fontSize: '11px',
+    color: 'var(--text-muted)',
+    marginLeft: 'auto',
+  },
+  scroll: {
+    flex: 1,
+    minHeight: 0,
+    overflowY: 'auto',
+    padding: '8px 10px',
+    marginTop: '8px',
+    fontFamily: 'var(--font-mono)',
+    fontSize: '11px',
+    lineHeight: 1.5,
+  },
+  empty: {
+    padding: '16px',
+    textAlign: 'center',
+    color: '#8b949e',
+    fontSize: '12px',
+    lineHeight: 1.5,
+    fontFamily: 'inherit',
+  },
+  row: {
+    display: 'flex',
+    gap: '6px',
+    alignItems: 'baseline',
+    padding: '1px 0',
+    color: '#e6edf3',
+  },
+  time: {
+    color: '#8b949e',
+    flexShrink: 0,
+    fontSize: '10px',
+  },
+  level: {
+    flexShrink: 0,
+    fontWeight: 700,
+    width: '10px',
+    textAlign: 'center',
+  },
+  tag: {
+    color: '#d2a8ff',
+    flexShrink: 0,
+    maxWidth: '110px',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+  },
+  message: {
+    wordBreak: 'break-word',
+    whiteSpace: 'pre-wrap',
+    minWidth: 0,
+  },
+  eventCard: {
+    border: '1px solid #30363d',
+    borderRadius: '6px',
+    padding: '8px 10px',
+    marginBottom: '6px',
+    background: '#161b22',
+  },
+  eventHeader: {
+    display: 'flex',
+    gap: '8px',
+    alignItems: 'baseline',
+  },
+  eventName: {
+    color: '#e6edf3',
+    fontWeight: 700,
+    fontSize: '12px',
+    wordBreak: 'break-word',
+  },
+  eventSource: {
+    color: '#3fb950',
+    fontSize: '10px',
+    border: '1px solid #238636',
+    borderRadius: '8px',
+    padding: '0 6px',
+    flexShrink: 0,
+  },
+  params: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: '4px 10px',
+    marginTop: '6px',
+  },
+  param: {
+    color: '#e6edf3',
+    wordBreak: 'break-word',
+  },
+  paramKey: {
+    color: '#79c0ff',
+  },
+};
