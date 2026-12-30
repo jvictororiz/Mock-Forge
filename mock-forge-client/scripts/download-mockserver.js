@@ -1,14 +1,14 @@
-const { createWriteStream, existsSync, mkdirSync, statSync } = require('fs');
+const { createWriteStream, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } = require('fs');
 const { join } = require('path');
 const { get } = require('https');
 
+const MOCKSERVER_VERSION = '9.4.1';
+const JAR_NAME = `mockserver-netty-${MOCKSERVER_VERSION}-jar-with-dependencies.jar`;
 const JAR_URL =
-  'https://repo1.maven.org/maven2/org/mock-server/mockserver-netty/5.15.0/mockserver-netty-5.15.0-jar-with-dependencies.jar';
-
-const JAR_NAME = 'mockserver-netty-5.15.0-jar-with-dependencies.jar';
+  `https://repo1.maven.org/maven2/org/mock-server/mockserver-netty/${MOCKSERVER_VERSION}/${JAR_NAME}`;
 const DEST_DIR = join(__dirname, '..', 'resources', 'mockserver');
 const DEST_PATH = join(DEST_DIR, JAR_NAME);
-const MIN_JAR_SIZE = 1_000_000; // ~42MB expected; reject HTML error pages
+const MIN_JAR_SIZE = 1_000_000; // ~95MB expected; reject HTML error pages
 
 function downloadFile(url, dest) {
   return new Promise((resolve, reject) => {
@@ -48,13 +48,19 @@ async function download() {
   }
 
   mkdirSync(DEST_DIR, { recursive: true });
-  console.log('Downloading MockServer 5.15.0 from Maven Central...');
+  for (const file of readdirSync(DEST_DIR)) {
+    if (file.startsWith('mockserver-netty-') && file.endsWith('.jar') && file !== JAR_NAME) {
+      unlinkSync(join(DEST_DIR, file));
+      console.log(`Removed stale MockServer JAR: ${file}`);
+    }
+  }
+  console.log(`Downloading MockServer ${MOCKSERVER_VERSION} from Maven Central...`);
 
   await downloadFile(JAR_URL, DEST_PATH);
 
   const size = statSync(DEST_PATH).size;
   if (size < MIN_JAR_SIZE) {
-    throw new Error(`Downloaded file is only ${size} bytes — expected ~42MB. Check network or download manually.`);
+    throw new Error(`Downloaded file is only ${size} bytes — expected ~95MB. Check network or download manually.`);
   }
 
   console.log(`MockServer JAR downloaded successfully (${(size / 1024 / 1024).toFixed(1)} MB).`);

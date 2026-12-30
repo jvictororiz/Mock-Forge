@@ -5,7 +5,7 @@ import { app } from 'electron';
 import { getJavaInstallHint } from '../utils/platform';
 import { getJavaBinaryName, getJrePlatformKey } from '../utils/jrePlatform';
 
-const JAR_NAME = 'mockserver-netty-5.15.0-jar-with-dependencies.jar';
+const JAR_NAME = 'mockserver-netty-9.4.1-jar-with-dependencies.jar';
 const MIN_JAVA_MAJOR = 17;
 
 export interface JavaCheckResult {

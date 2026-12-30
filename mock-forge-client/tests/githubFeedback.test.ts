@@ -32,14 +32,14 @@ function createClient(options?: {
     owner: 'jvictororiz',
     repo: 'Mock-Forge',
     fetchImpl: options?.fetchImpl ?? (async () => jsonResponse({})),
-    loadAuth: () => auth,
-    saveAuth: (next) => {
+    loadAuth: async () => auth,
+    saveAuth: async (next) => {
       auth = next;
     },
     openExternal: async (url) => {
       opened.push(url);
     },
-    copyText: (text) => {
+    copyText: async (text) => {
       copied.push(text);
     },
     sleep: async () => {},
@@ -134,8 +134,8 @@ describe('GitHubFeedbackClient', () => {
     expect(opened).toEqual(['https://github.com/login/device']);
     expect(copied).toEqual(['WDJB-MJHT']);
     expect(readAuth()?.accessToken).toBe('ghu_test');
-    expect(client.status().login).toBe('ada');
-    expect(JSON.stringify(client.status())).not.toContain('ghu_test');
+    expect((await client.status()).login).toBe('ada');
+    expect(JSON.stringify(await client.status())).not.toContain('ghu_test');
   });
 
   it('refreshes an expired token and publishes the issue as the signed-in user', async () => {

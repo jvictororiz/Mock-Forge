@@ -1,8 +1,8 @@
 import { execFileSync } from 'child_process';
-import { clipboard } from 'electron';
+import { clipboard, ClipboardItem } from 'electron';
 import { readFileSync } from 'fs';
 
-export function copyMediaFileToClipboard(filePath: string, mimeType: string): void {
+export async function copyMediaFileToClipboard(filePath: string, mimeType: string): Promise<void> {
   if (process.platform === 'darwin') {
     const escapedPath = filePath.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
     execFileSync('osascript', [
@@ -22,5 +22,9 @@ export function copyMediaFileToClipboard(filePath: string, mimeType: string): vo
     return;
   }
 
-  clipboard.writeBuffer(mimeType || 'application/octet-stream', readFileSync(filePath));
+  await clipboard.write([
+    new ClipboardItem({
+      [mimeType || 'application/octet-stream']: new Blob([readFileSync(filePath)]),
+    }),
+  ]);
 }

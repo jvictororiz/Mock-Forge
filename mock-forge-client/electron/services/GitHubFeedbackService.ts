@@ -41,10 +41,10 @@ export type GitHubFeedbackDeps = {
   owner: string;
   repo: string;
   fetchImpl: typeof fetch;
-  loadAuth: () => StoredGitHubAuth | null;
-  saveAuth: (auth: StoredGitHubAuth | null) => void;
+  loadAuth: () => Promise<StoredGitHubAuth | null>;
+  saveAuth: (auth: StoredGitHubAuth | null) => Promise<void>;
   openExternal: (url: string) => Promise<void>;
-  copyText: (text: string) => void;
+  copyText: (text: string) => Promise<void>;
   sleep: (ms: number, signal: AbortSignal) => Promise<void>;
   now: () => number;
   context: () => Omit<FeedbackContext, 'locale'>;
@@ -57,9 +57,9 @@ export class GitHubFeedbackClient {
 
   constructor(private readonly deps: GitHubFeedbackDeps) {}
 
-  status(): GitHubFeedbackStatus {
+  async status(): Promise<GitHubFeedbackStatus> {
     this.dropExpiredPending();
-    const base = statusFromAuth(this.configured, this.deps.loadAuth());
+    const base = statusFromAuth(this.configured, await this.deps.loadAuth());
     if (!this.pending || base.authenticated) return base;
     return {
       ...base,
@@ -101,7 +101,7 @@ export class GitHubFeedbackClient {
       verificationUri: parsed.verification_uri,
       expiresAt: this.deps.now() + expiresIn * 1000,
     };
-    this.deps.copyText(parsed.user_code);
+    await this.deps.copyText(parsed.user_code).catch(() => {});
     if (isGitHubFeedbackUrl(parsed.verification_uri)) {
       try {
         await this.deps.openExternal(parsed.verification_uri);
@@ -123,16 +123,18 @@ export class GitHubFeedbackClient {
     };
   }
 
-  cancelSignIn(): GitHubFeedbackStatus {
+  async cancelSignIn(): Promise<GitHubFeedbackStatus> {
     this.flow += 1;
     this.stopPolling();
     this.pending = null;
     return this.status();
   }
 
-  signOut(): GitHubFeedbackStatus {
-    this.cancelSignIn();
-    this.deps.saveAuth(null);
+  async signOut(): Promise<GitHubFeedbackStatus> {
+    this.flow += 1;
+    this.stopPolling();
+    this.pending = null;
+    await this.deps.saveAuth(null);
     return this.status();
   }
 
@@ -162,7 +164,7 @@ export class GitHubFeedbackClient {
     }
 
     if (response.status === 401) {
-      this.deps.saveAuth(null);
+      await this.deps.saveAuth(null);
       return { ok: false, error: 'unauthenticated' };
     }
     if (response.status === 403) {
@@ -198,7 +200,7 @@ export class GitHubFeedbackClient {
     }
 
     if (starredResponse.status === 401) {
-      this.deps.saveAuth(null);
+      await this.deps.saveAuth(null);
       return { ok: false, error: 'unauthenticated' };
     }
     if (starredResponse.status === 403) return { ok: false, error: 'forbidden' };
@@ -226,7 +228,7 @@ export class GitHubFeedbackClient {
     }
 
     if (response.status === 401) {
-      this.deps.saveAuth(null);
+      await this.deps.saveAuth(null);
       return { ok: false, error: 'unauthenticated' };
     }
     if (response.status === 403) return { ok: false, error: 'forbidden' };
@@ -338,7 +340,7 @@ export class GitHubFeedbackClient {
     }
 
     try {
-      this.deps.saveAuth(this.authFromToken(user, token));
+      await this.deps.saveAuth(this.authFromToken(user, token));
     } catch {
       this.pending = null;
       onResult({ type: 'error', error: 'encryption_unavailable' });
@@ -346,15 +348,15 @@ export class GitHubFeedbackClient {
     }
 
     this.pending = null;
-    onResult({ type: 'success', status: this.status() });
+    onResult({ type: 'success', status: await this.status() });
   }
 
   private async ensureAccessToken(): Promise<{ token: string } | { error: FeedbackErrorCode }> {
-    const auth = this.deps.loadAuth();
+    const auth = await this.deps.loadAuth();
     if (!auth) return { error: 'unauthenticated' };
     if (!accessTokenNeedsRefresh(auth, this.deps.now())) return { token: auth.accessToken };
     if (refreshTokenExpired(auth, this.deps.now())) {
-      this.deps.saveAuth(null);
+      await this.deps.saveAuth(null);
       return { error: 'unauthenticated' };
     }
 
@@ -371,7 +373,7 @@ export class GitHubFeedbackClient {
 
     const parsed = parseAccessToken(payload);
     if (parsed.kind !== 'token') {
-      this.deps.saveAuth(null);
+      await this.deps.saveAuth(null);
       return { error: 'unauthenticated' };
     }
 
@@ -381,7 +383,7 @@ export class GitHubFeedbackClient {
       refreshExpiresIn: parsed.token.refreshExpiresIn,
     }, auth);
     try {
-      this.deps.saveAuth(next);
+      await this.deps.saveAuth(next);
     } catch {
       return { error: 'encryption_unavailable' };
     }
