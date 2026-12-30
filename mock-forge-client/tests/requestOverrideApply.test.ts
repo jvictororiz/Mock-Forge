@@ -4,6 +4,7 @@ import {
   applyBodyOverride,
   applyHeadersOverride,
   defaultMergeHeaderFields,
+  findRequestMockRoute,
   mergeValues,
   shouldProxyApplyBodyMerge,
   shouldProxyApplyBodyOverride,
@@ -147,5 +148,17 @@ describe('requestOverrideApply', () => {
       bodyMode: 'replace',
       body: '{"ok":true}',
     })).toBe(true);
+  });
+
+  it('finds the request mock route by method and path pattern', () => {
+    const routes = [
+      { method: 'GET', path: '/users', requestOverride: { bodyMode: 'replace' as const, body: '{}' } },
+      { method: 'POST', path: '/orders/.*', requestOverride: { bodyMode: 'merge' as const, mergeFields: ['total'] } },
+    ];
+
+    expect(findRequestMockRoute('get', '/users?page=1', routes)).toBe(routes[0]);
+    expect(findRequestMockRoute('POST', '/orders/42', routes)).toBe(routes[1]);
+    expect(findRequestMockRoute('DELETE', '/users', routes)).toBeUndefined();
+    expect(findRequestMockRoute('GET', '/missing', routes)).toBeUndefined();
   });
 });

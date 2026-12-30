@@ -29,7 +29,7 @@ describe('normalizeCapturedBody', () => {
       'content-type': 'application/json',
     });
 
-    expect(normalized.body).toBe(payload);
+    expect(normalized.body).toBe(JSON.stringify(JSON.parse(payload), null, 2));
     expect(normalized.headers['content-encoding']).toBeUndefined();
     expect(normalized.headers['content-length']).toBeUndefined();
     expect(normalized.headers['content-type']).toBe('application/json');

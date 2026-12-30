@@ -7,8 +7,7 @@ const {
   shouldForwardRequestBody,
 } = require('./proxyRequestUtils.cjs');
 const { normalizeCapturedBody } = require('./proxyBodyUtils.cjs');
-
-const TRAFFIC_BODY_CAPTURE_LIMIT = 2 * 1024 * 1024;
+const { TRAFFIC_BODY_CAPTURE_LIMIT } = require('./constants.cjs');
 
 function headersToRecord(headers) {
   const result = {};
@@ -170,5 +169,4 @@ function forwardDirectUpstream(clientReq, clientRes, upstreamConfig, onComplete,
 module.exports = {
   forwardDirectUpstream,
   headersToRecord,
-  TRAFFIC_BODY_CAPTURE_LIMIT,
 };

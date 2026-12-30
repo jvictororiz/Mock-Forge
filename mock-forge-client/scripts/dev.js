@@ -12,7 +12,7 @@ try {
 execFileSync(process.execPath, [path.join(__dirname, 'patch-electron-plist.js')], {
   stdio: 'inherit',
 });
-execFileSync(process.execPath, [path.join(__dirname, 'copy-proxy.js')], {
+execFileSync(process.execPath, [path.join(__dirname, 'build-proxy.js')], {
   stdio: 'inherit',
 });
 
