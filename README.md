@@ -11,13 +11,24 @@ Visual, offline desktop manager for [MockServer](https://www.mock-server.com/) �
 
 ![MockForge traffic view with captured requests and a request body](docs/screenshot-traffic.png)
 
+## Mock both ways: response and request
+
+Most mock tools only control what comes back. MockForge controls what goes out, too — on the same route, independently:
+
+- **Mock Response** — the call hits the route and MockForge answers locally, without touching the backend: status, headers, body, delay, and variants selected by matching rules. Every matching call gets the mocked response.
+- **Mock Request** — the same interaction, the other side: your app makes the real call, MockForge changes only what you marked — one body field, one header — and forwards it to the real backend. The response is real; only the request was mocked.
+
+Request overrides merge field by field (pick exactly which JSON leaf paths and headers to override, everything else arrives untouched) or replace body/headers wholesale, with variants selected by header, query or body-field rules. Toggle each side separately: response only, request only, both, or full passthrough.
+
+![MockForge request mock editor overriding total and coupon in merge mode](docs/screenshot-request-mock.png)
+
 ## Features
 
 - **Embedded MockServer** — start and stop the local server in one click, with the runtime bundled and a configurable port.
 - **Live traffic inspection** — watch method, path, headers and body in real time while your app or HTTP client talks to MockForge.
 - **Matching rules** — match on path, query, headers and body fields, so a mock only answers when the call makes sense.
 - **Tailored responses** — build a response from a captured call, with templates, variants and full payload editing in a Monaco-based JSON editor that stays responsive with large payloads.
-- **Flexible route modes** — mocked response, modify-and-forward, or passthrough, combined in the same environment.
+- **Mock request + mock response** — both directions on the same route, with independent variants and rules: answer locally, modify-and-forward to the real backend, both, or passthrough.
 - **Shareable environments** — save configurations as JSON, export them and share with your team.
 - **Android integration** — ADB tunnel for physical devices and emulators, ready-to-paste URLs, plus device screen mirroring next to the traffic, with screenshot and recording.
 - **History and comparison** — record traffic sessions and compare flows to spot API changes.
