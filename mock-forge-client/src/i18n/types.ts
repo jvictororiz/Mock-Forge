@@ -436,6 +436,7 @@ export type Translation = {
     keyboardHint: string;
     tabMirror: string;
     tabLogcat: string;
+    tabSplit: string;
     logcatSearch: string;
     logcatTagFilter: string;
     logcatAllLevels: string;

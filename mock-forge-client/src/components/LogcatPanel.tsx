@@ -74,6 +74,23 @@ export function LogcatPanel({ deviceId }: { deviceId: string }) {
   const [deepLink, setDeepLink] = useState('');
   const [savedLinks, setSavedLinks] = useState<SavedDeepLink[]>(readSavedDeepLinks);
   const [editingLinkId, setEditingLinkId] = useState<string | null>(null);
+  const [linksCollapsed, setLinksCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('mockforge.deepLinksCollapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleLinksCollapsed = () => {
+    setLinksCollapsed((prev) => {
+      try {
+        localStorage.setItem('mockforge.deepLinksCollapsed', prev ? '0' : '1');
+      } catch {
+        // persistence is best-effort
+      }
+      return !prev;
+    });
+  };
   const [deepLinkError, setDeepLinkError] = useState<string | null>(null);
   const pausedRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -205,8 +222,13 @@ export function LogcatPanel({ deviceId }: { deviceId: string }) {
       </div>
       {savedLinks.length > 0 ? (
         <div style={styles.savedLinks}>
-          <span style={styles.savedTitle}>{t.mirror.deepLinkSaved}</span>
-          {savedLinks.map((link) => (
+          <button type="button" style={styles.savedToggle} onClick={toggleLinksCollapsed}>
+            <span>{linksCollapsed ? '▸' : '▾'}</span>
+            <span style={styles.savedTitle}>
+              {t.mirror.deepLinkSaved} ({savedLinks.length})
+            </span>
+          </button>
+          {linksCollapsed ? null : savedLinks.map((link) => (
             <div key={link.id} style={styles.savedRow}>
               <button
                 type="button"
@@ -380,6 +402,18 @@ const styles: Record<string, React.CSSProperties> = {
     gap: '6px',
     maxHeight: '150px',
     overflowY: 'auto',
+  },
+  savedToggle: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '4px',
+    padding: '2px 0',
+    fontSize: '10px',
+    color: 'var(--text-muted)',
+    background: 'transparent',
+    border: 'none',
+    cursor: 'pointer',
+    textAlign: 'left',
   },
   savedTitle: {
     fontSize: '10px',

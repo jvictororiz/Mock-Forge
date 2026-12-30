@@ -469,6 +469,7 @@ export const en: Translation = {
     keyboardHint: 'click the screen and type — keys go to the device',
     tabMirror: 'Mirror',
     tabLogcat: 'Logcat',
+    tabSplit: 'Split',
     logcatSearch: 'Search log…',
     logcatTagFilter: 'Tag',
     logcatAllLevels: 'All',
