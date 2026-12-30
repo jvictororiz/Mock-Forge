@@ -2,7 +2,7 @@
 
 [![Latest release](https://img.shields.io/github/v/release/jvictororiz/Mock-Forge)](https://github.com/jvictororiz/Mock-Forge/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/jvictororiz/Mock-Forge/total)](https://github.com/jvictororiz/Mock-Forge/releases)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](mock-forge-client/LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey.svg)](#download)
 
 Visual, offline desktop manager for [MockServer](https://www.mock-server.com/) — create, edit and inspect API mocks in a desktop interface (Windows and macOS), with no account and no cloud service. Everything runs on your machine.
@@ -87,4 +87,4 @@ See [`mock-forge-site/README.md`](mock-forge-site/README.md) for details.
 
 ## License
 
-MIT — see [`mock-forge-client/LICENSE`](mock-forge-client/LICENSE).
+MIT — see [`LICENSE`](LICENSE).
