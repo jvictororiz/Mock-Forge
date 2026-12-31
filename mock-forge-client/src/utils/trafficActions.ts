@@ -28,19 +28,3 @@ export async function createMocksFromTraffic(
     await createMockFromTraffic(request, kind);
   }
 }
-
-export async function mockSessionRecording(records: CapturedRequest[]): Promise<void> {
-  if (records.length === 0) return;
-
-  const env = await ensureCurrentEnvironment();
-  if (!env) {
-    showToast(useLocaleStore.getState().t.traffic.noEnvironmentForRecording, 'error');
-    return;
-  }
-
-  const routes = await window.mockforge.route.createFullMocksFromRequests(records);
-  if (routes.length > 0) {
-    useAppStore.getState().upsertRoutes(routes);
-  }
-}
-

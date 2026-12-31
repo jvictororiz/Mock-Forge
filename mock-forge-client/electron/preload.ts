@@ -142,22 +142,6 @@ const api: MockForgeAPI = {
       return () => ipcRenderer.removeListener('feedback:sign-in-failed', handler);
     },
   },
-  sessions: {
-    list: () => ipcRenderer.invoke('sessions:list'),
-    get: (id) => ipcRenderer.invoke('sessions:get', id),
-    getRecords: (id, options) => ipcRenderer.invoke('sessions:getRecords', id, options),
-    create: (options) => ipcRenderer.invoke('sessions:create', options),
-    saveCurrent: (name, records, options) => ipcRenderer.invoke('sessions:saveCurrent', name, records, options),
-    complete: (id) => ipcRenderer.invoke('sessions:complete', id),
-    rename: (id, name, notes) => ipcRenderer.invoke('sessions:rename', id, name, notes),
-    delete: (id) => ipcRenderer.invoke('sessions:delete', id),
-    export: (id) => ipcRenderer.invoke('sessions:export', id),
-    import: () => ipcRenderer.invoke('sessions:import'),
-    getActive: () => ipcRenderer.invoke('sessions:getActive'),
-    startRecording: () => ipcRenderer.invoke('sessions:startRecording'),
-    stopRecording: () => ipcRenderer.invoke('sessions:stopRecording'),
-    compare: (sessionAId, sessionBId, options) => ipcRenderer.invoke('sessions:compare', sessionAId, sessionBId, options),
-  },
   platform: process.platform,
 };
 

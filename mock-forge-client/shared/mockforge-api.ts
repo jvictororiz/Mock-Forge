@@ -3,9 +3,6 @@ import type { EnvironmentChangedPayload, EnvironmentSaveResult } from './mcpBrid
 import type { AppUpdateCheckResult } from './appUpdate';
 import type { LogcatEntry } from './logcat';
 import type { AdbPairingStatus } from './adbPairing';
-import type { ConsumerPlatform } from './consumerUtils';
-import type { EnvironmentSnapshot, TrafficSession, TrafficSessionMeta } from './sessionTypes';
-import type { SessionComparison, CompareOptions } from './comparisonTypes';
 import type { McpClientId, McpClientInfo, McpIntegrationResult, McpManualConfig } from './mcpTypes';
 import type { FeedbackErrorCode, GitHubFeedbackStatus } from './githubFeedback';
 
@@ -87,41 +84,6 @@ export interface MockForgeAPI {
     saveRecording: (data: ArrayBuffer, mimeType: string, defaultName?: string) => Promise<MirrorCaptureResult>;
     onChunk: (callback: (chunk: Uint8Array) => void) => () => void;
     onState: (callback: (status: MirrorStatus) => void) => () => void;
-  };
-  sessions: {
-    list: () => Promise<TrafficSessionMeta[]>;
-    get: (id: string) => Promise<TrafficSession | null>;
-    getRecords: (id: string, options?: { offset?: number; limit?: number }) => Promise<CapturedRequest[]>;
-    create: (options: {
-      name?: string;
-      environmentId: string;
-      environmentName: string;
-      flowName?: string;
-      primaryPlatform?: ConsumerPlatform;
-      environmentSnapshot?: EnvironmentSnapshot;
-    }) => Promise<TrafficSession>;
-    saveCurrent: (
-      name: string,
-      records: CapturedRequest[],
-      options?: {
-        flowName?: string;
-        primaryPlatform?: ConsumerPlatform;
-        notes?: string;
-      },
-    ) => Promise<TrafficSession>;
-    complete: (id: string) => Promise<TrafficSessionMeta | null>;
-    rename: (id: string, name: string, notes?: string) => Promise<TrafficSessionMeta | null>;
-    delete: (id: string) => Promise<void>;
-    export: (id: string) => Promise<boolean>;
-    import: () => Promise<TrafficSession | null>;
-    getActive: () => Promise<TrafficSessionMeta | null>;
-    startRecording: () => Promise<TrafficSessionMeta>;
-    stopRecording: () => Promise<TrafficSessionMeta | null>;
-    compare: (
-      sessionAId: string,
-      sessionBId: string,
-      options?: CompareOptions,
-    ) => Promise<SessionComparison>;
   };
   mcp: {
     listClients: () => Promise<McpClientInfo[]>;

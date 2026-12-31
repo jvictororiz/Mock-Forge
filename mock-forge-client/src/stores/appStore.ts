@@ -272,7 +272,7 @@ function serverStatusEqual(left: ServerStatus, right: ServerStatus): boolean {
     });
 }
 
-type Tab = 'traffic' | 'editor' | 'settings' | 'environments' | 'sessions' | 'feedback';
+type Tab = 'traffic' | 'editor' | 'settings' | 'environments' | 'evidences' | 'feedback';
 type SettingsTab = 'server' | 'devices' | 'mcp' | 'language';
 type EditorTab = 'request' | 'response';
 

@@ -43,7 +43,7 @@ brew install --cask jvictororiz/homebrew-mockforge/mockforge
 
 The release workflow pushes that cask to `jvictororiz/homebrew-mockforge`. The job uses the `HOMEBREW_GITHUB_API_TOKEN` secret (classic PAT, `public_repo` scope).
 
-Environments and sessions stay in `~/.mockforge`.
+Environments stay in `~/.mockforge`.
 
 ## License
 

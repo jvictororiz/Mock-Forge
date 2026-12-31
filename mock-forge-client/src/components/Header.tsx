@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { shallow } from 'zustand/shallow';
 import { useAppStore } from '../stores/appStore';
-import { useSessionStore } from '../stores/sessionStore';
 import { showToast } from '../utils/notify';
 import { ensureCurrentEnvironment } from '../utils/ensureEnvironment';
 import { useI18n } from '../hooks/useI18n';
@@ -34,10 +33,6 @@ export function Header() {
 
   const handleToggleServer = async () => {
     try {
-      const recordingSession = serverStatus.running
-        ? await window.mockforge.sessions.getActive().catch(() => null)
-        : null;
-
       if (serverStatus.running) {
         setIsStopping(true);
         try {
@@ -46,13 +41,6 @@ export function Header() {
           setIsStopping(false);
         }
 
-        if (recordingSession?.status === 'recording') {
-          const completed = await window.mockforge.sessions.get(recordingSession.id);
-          if (completed) {
-            useSessionStore.getState().openNamingFlow(completed.id, completed.name);
-            await useSessionStore.getState().loadSessions();
-          }
-        }
       } else {
         setIsStarting(true);
         try {
@@ -92,8 +80,8 @@ export function Header() {
           <Tab active={activeTab === 'editor'} onClick={() => setActiveTab('editor')}>
             {t.app.editor}
           </Tab>
-          <Tab active={activeTab === 'sessions'} onClick={() => setActiveTab('sessions')}>
-            {t.app.recordings}
+          <Tab active={activeTab === 'evidences'} onClick={() => setActiveTab('evidences')}>
+            {t.app.evidences}
           </Tab>
           <Tab active={activeTab === 'settings'} onClick={() => {
             setActiveTab('settings');

@@ -33,8 +33,7 @@ Request overrides merge field by field (pick exactly which JSON leaf paths and h
 - **Mock request + mock response** — both directions on the same route, with independent variants and rules: answer locally, modify-and-forward to the real backend, both, or passthrough.
 - **Shareable environments** — save configurations as JSON, export them and share with your team.
 - **Android integration** — ADB tunnel for physical devices and emulators, ready-to-paste URLs, plus device screen mirroring next to the traffic, with screenshot and recording.
-- **History and comparison** — record traffic sessions and compare flows to spot API changes.
-- **MCP ready** — connect MCP-compatible assistants to query environments, sessions and diffs.
+- **MCP ready** — connect MCP-compatible assistants to query and edit environments and routes.
 - **Auto-update** — check for updates in the app under **Settings → System → Check for updates**.
 
 ## Download
