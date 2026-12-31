@@ -1,5 +1,4 @@
 import type { McpMutation, RouteWriteInput } from '../../shared/mcpBridge';
-import { getEnvironment, getSession, listEnvironments, readSessionRecords } from './storage';
 
 const WRITE_TOOL_NAMES = new Set([
   'create_environment',
@@ -11,7 +10,6 @@ const WRITE_TOOL_NAMES = new Set([
   'delete_route',
   'duplicate_route',
   'set_route_mocks',
-  'create_mock_from_session_request',
 ]);
 
 function argsOf(args: Record<string, unknown> | undefined): Record<string, unknown> {
@@ -115,14 +113,6 @@ function upstreamPatch(value: unknown): string | null | undefined {
   if (value === null || value === '') return null;
   if (typeof value === 'string') return value;
   return undefined;
-}
-
-function resolveEnvironmentId(requested: string | undefined, sessionEnvironmentId?: string): string {
-  if (requested) return requested;
-  if (sessionEnvironmentId && getEnvironment(sessionEnvironmentId)) return sessionEnvironmentId;
-  const environments = listEnvironments();
-  if (environments.length === 1) return environments[0].id;
-  throw new Error('environmentId is required when more than one environment exists');
 }
 
 const routeProperties = {
@@ -266,20 +256,6 @@ export const WRITE_TOOL_DEFINITIONS = [
       required: ['environmentId'],
     },
   },
-  {
-    name: 'create_mock_from_session_request',
-    description: 'Create or update a mock from a captured session request and open it in the Editor tab. kind=full mocks the request and the response.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        sessionId: { type: 'string', description: 'Recorded session ID' },
-        requestId: { type: 'string', description: 'Captured request ID inside the session' },
-        environmentId: { type: 'string', description: 'Target environment. Defaults to the session environment, or the only environment' },
-        kind: { type: 'string', description: 'response, request, or full. Defaults to full' },
-      },
-      required: ['sessionId', 'requestId'],
-    },
-  },
 ] as const;
 
 export function buildWriteMutation(
@@ -367,25 +343,6 @@ export function buildWriteMutation(
         mockResponseEnabled: optionalBoolean(args.mockResponseEnabled),
         mockRequestEnabled: optionalBoolean(args.mockRequestEnabled),
       };
-
-    case 'create_mock_from_session_request': {
-      const sessionId = requireString(args.sessionId, 'sessionId');
-      const requestId = requireString(args.requestId, 'requestId');
-      const session = getSession(sessionId, false);
-      if (!session) throw new Error(`Session not found: ${sessionId}`);
-      const captured = readSessionRecords(sessionId, { limit: 100000 })
-        .find((record) => record.id === requestId);
-      if (!captured) throw new Error(`Request not found in session: ${requestId}`);
-      const kind = args.kind === 'request' || args.kind === 'response' || args.kind === 'full'
-        ? args.kind
-        : 'full';
-      return {
-        op: 'create_mock_from_request',
-        environmentId: resolveEnvironmentId(optionalString(args.environmentId), session.environmentId),
-        captured,
-        kind,
-      };
-    }
 
     default:
       return null;

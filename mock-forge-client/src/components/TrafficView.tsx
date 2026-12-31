@@ -12,8 +12,6 @@ import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { showToast } from '../utils/notify';
 import type { CapturedRequest } from '../types';
 import { useI18n } from '../hooks/useI18n';
-import type { TrafficSessionMeta } from '../../shared/sessionTypes';
-import { useSessionStore } from '../stores/sessionStore';
 import { ensureCurrentEnvironment } from '../utils/ensureEnvironment';
 import { handleTrafficFindShortcut } from '../utils/trafficFindShortcut';
 import { openTrafficMockInEditor } from '../utils/routeActions';
@@ -55,10 +53,6 @@ export function TrafficView({ mirrorOpen = false, onToggleMirror }: TrafficViewP
   const [clearing, setClearing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const debouncedSearchQuery = useDebouncedValue(searchQuery, TRAFFIC_SEARCH_DEBOUNCE_MS);
-  const [activeSession, setActiveSession] = useState<TrafficSessionMeta | null>(null);
-  const [recordingBusy, setRecordingBusy] = useState(false);
-  const startRecording = useSessionStore((state) => state.startRecording);
-  const stopRecording = useSessionStore((state) => state.stopRecording);
   const {
     menu,
     menuRef,
@@ -67,29 +61,6 @@ export function TrafficView({ mirrorOpen = false, onToggleMirror }: TrafficViewP
     openFromContextMenu,
   } = useTrafficRequestMenu();
   const searchRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    const refreshActiveSession = async () => {
-      try {
-        const active = await window.mockforge.sessions.getActive();
-        if (!cancelled) setActiveSession(active);
-      } catch {
-        if (!cancelled) setActiveSession(null);
-      }
-    };
-
-    void refreshActiveSession();
-    const interval = setInterval(() => {
-      void refreshActiveSession();
-    }, 5000);
-
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-    };
-  }, []);
 
   const filteredTraffic = useMemo(
     () => filterTrafficRequests(traffic, debouncedSearchQuery, selectedConsumerId),
@@ -224,29 +195,6 @@ export function TrafficView({ mirrorOpen = false, onToggleMirror }: TrafficViewP
       : traffic.length
   ), [traffic, selectedConsumerId]);
 
-  const handleStartRecording = async () => {
-    setRecordingBusy(true);
-    try {
-      await startRecording();
-      const active = await window.mockforge.sessions.getActive();
-      setActiveSession(active);
-    } finally {
-      setRecordingBusy(false);
-    }
-  };
-
-  const handleStopRecording = async () => {
-    setRecordingBusy(true);
-    try {
-      await stopRecording();
-      setActiveSession(null);
-    } finally {
-      setRecordingBusy(false);
-    }
-  };
-
-  const isRecording = activeSession?.status === 'recording';
-
   const trafficTableEmptyRow = traffic.length === 0 ? (
     <div style={styles.empty}>
       {t.traffic.empty(serverStatus.port)}
@@ -296,12 +244,6 @@ export function TrafficView({ mirrorOpen = false, onToggleMirror }: TrafficViewP
             </button>
           ) : null}
           <span style={styles.toolbarTitle}>{t.traffic.title}</span>
-          {isRecording ? (
-            <span style={styles.recordingIndicator} title={activeSession?.name}>
-              <span style={styles.recordingDot} aria-hidden />
-              {t.traffic.recordingActive}
-            </span>
-          ) : null}
         </div>
         <div style={styles.toolbarActions}>
           <div style={styles.searchWrap}>
@@ -333,27 +275,6 @@ export function TrafficView({ mirrorOpen = false, onToggleMirror }: TrafficViewP
               </button>
             )}
           </div>
-          {serverStatus.running && (
-            isRecording ? (
-              <button
-                type="button"
-                style={styles.stopRecordBtn}
-                onClick={() => void handleStopRecording()}
-                disabled={recordingBusy}
-              >
-                {recordingBusy ? t.traffic.stoppingRecording : t.traffic.stopRecording}
-              </button>
-            ) : (
-              <button
-                type="button"
-                style={styles.recordBtn}
-                onClick={() => void handleStartRecording()}
-                disabled={recordingBusy}
-              >
-                {recordingBusy ? t.traffic.startingRecording : t.traffic.startRecording}
-              </button>
-            )
-          )}
           <button
             type="button"
             style={styles.clearBtn}
@@ -490,25 +411,6 @@ const styles: Record<string, React.CSSProperties> = {
     gap: '10px',
     flexShrink: 0,
   },
-  recordingIndicator: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: '6px',
-    fontSize: '10px',
-    fontWeight: 600,
-    color: 'var(--accent)',
-    padding: '3px 8px',
-    borderRadius: '999px',
-    border: '1px solid rgba(73, 204, 144, 0.35)',
-    background: 'rgba(73, 204, 144, 0.08)',
-  },
-  recordingDot: {
-    width: '6px',
-    height: '6px',
-    borderRadius: '50%',
-    background: 'var(--accent)',
-    flexShrink: 0,
-  },
   toolbarActions: {
     display: 'flex',
     alignItems: 'center',
@@ -571,26 +473,6 @@ const styles: Record<string, React.CSSProperties> = {
     border: '1px solid rgba(73, 204, 144, 0.5)',
     background: 'rgba(73, 204, 144, 0.16)',
     flexShrink: 0,
-  },
-  recordBtn: {
-    padding: '4px 10px',
-    fontSize: '11px',
-    color: 'var(--accent)',
-    borderRadius: 'var(--radius)',
-    border: '1px solid rgba(73, 204, 144, 0.35)',
-    background: 'rgba(73, 204, 144, 0.08)',
-    flexShrink: 0,
-    fontWeight: 600,
-  },
-  stopRecordBtn: {
-    padding: '4px 10px',
-    fontSize: '11px',
-    color: '#fff',
-    borderRadius: 'var(--radius)',
-    border: '1px solid rgba(220, 80, 80, 0.5)',
-    background: 'rgba(220, 80, 80, 0.85)',
-    flexShrink: 0,
-    fontWeight: 600,
   },
   bulkBar: {
     display: 'flex',

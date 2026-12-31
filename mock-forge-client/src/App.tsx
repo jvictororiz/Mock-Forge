@@ -4,6 +4,7 @@ import { TrafficLayout } from './components/TrafficLayout';
 import { SettingsView } from './components/SettingsView';
 import { FeedbackView } from './components/FeedbackView';
 import { EnvironmentView } from './components/EnvironmentView';
+import { EvidencesView } from './components/EvidencesView';
 import { TabLoadingFallback } from './components/TabLoadingFallback';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Toast } from './components/Toast';
@@ -20,9 +21,6 @@ import { handleMonacoReplaceShortcut } from './utils/monacoReplaceShortcut';
 
 const EditorLayout = lazy(() => import('./components/EditorLayout').then((module) => ({
   default: module.EditorLayout,
-})));
-const HistoryLayout = lazy(() => import('./components/HistoryLayout').then((module) => ({
-  default: module.HistoryLayout,
 })));
 
 function PersistentPane({
@@ -157,7 +155,6 @@ export default function App() {
 
   useEffect(() => {
     void import('./components/EditorLayout');
-    void import('./components/HistoryLayout');
   }, []);
 
   useEffect(() => {
@@ -187,10 +184,8 @@ export default function App() {
               <EditorLayout />
             </Suspense>
           </PersistentPane>
-          <PersistentPane active={activeTab === 'sessions'}>
-            <Suspense fallback={<TabLoadingFallback />}>
-              <HistoryLayout />
-            </Suspense>
+          <PersistentPane active={activeTab === 'evidences'}>
+            <EvidencesView />
           </PersistentPane>
           <PersistentPane active={activeTab === 'feedback'}>
             <FeedbackView />

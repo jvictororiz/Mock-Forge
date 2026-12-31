@@ -6,7 +6,6 @@ import { dirname, join } from 'path';
 import { MockServerProcessManager } from './services/MockServerProcessManager';
 import { MockServerAdapter, routeToExpectation, upsertRouteFromCapturedRequest, createFullMockRouteFromCaptured, createFullMockRoutesFromCaptured, environmentToInterceptRoutes, environmentToProxyRequestMocks } from './services/MockServerAdapter';
 import { EnvironmentStorage } from './services/EnvironmentStorage';
-import { SessionStorage } from './services/SessionStorage';
 import { checkJava, checkJar } from './services/javaCheck';
 import { getLocalIpAddress } from './services/network';
 import { ProxyProcessManager, getInternalPort } from './services/ProxyProcessManager';
@@ -37,8 +36,6 @@ import type { InstabilityKind } from '../shared/types';
 import type { InstabilityServerSnapshot } from '../shared/instabilityLogTypes';
 import { instabilityLog } from './services/InstabilityLogService';
 import { startAdbDeviceTracker, stopAdbDeviceTracker } from './services/adbDeviceTracker';
-import { compareSessions } from '../shared/sessionCompare';
-import type { EnvironmentSnapshot } from '../shared/sessionTypes';
 import { MOCKFORGE_REQUEST_ID_HEADER, MOCKFORGE_FORCED_EXECUTION_HEADER } from '../shared/mockforgeHeaders';
 import { startMcpBridge, stopMcpBridge } from './services/McpBridgeServer';
 import {
@@ -90,7 +87,6 @@ tcpProxy.setOnInstabilityLog((entry) => {
   );
 });
 const envStorage = new EnvironmentStorage();
-const sessionStorage = new SessionStorage();
 let currentEnvironment: Environment | null = null;
 let environmentWriteQueue: Promise<void> = Promise.resolve();
 
@@ -103,7 +99,6 @@ let trafficPollInterval: ReturnType<typeof setInterval> | null = null;
 const TRAFFIC_POLL_ACTIVE_MS = 800;
 const TRAFFIC_POLL_IDLE_MS = 2000;
 let lastPublishedTrafficFingerprint = '';
-let lastAppendedRecordIds = new Set<string>();
 let trafficPollIntervalMs = TRAFFIC_POLL_ACTIVE_MS;
 let adbPollInterval: ReturnType<typeof setInterval> | null = null;
 const ADB_POLL_MS = 1000;
@@ -535,55 +530,6 @@ function enrichTraffic(requests: Awaited<ReturnType<MockServerAdapter['getRecord
   });
 }
 
-function buildEnvironmentSnapshot(env: Environment): EnvironmentSnapshot {
-  return {
-    name: env.name,
-    upstreamUrl: env.upstreamUrl,
-    routeCount: env.routes.length,
-    activeRouteIds: env.routes.filter((r) => r.enabled !== false).map((r) => r.id),
-  };
-}
-
-function startRecordingSession(env: Environment, flowName?: string): void {
-  const existing = sessionStorage.getActiveRecording();
-  if (existing) {
-    sessionStorage.complete(existing.id);
-  }
-
-  sessionStorage.create({
-    name: flowName ? undefined : sessionStorage.generateDefaultName(),
-    environmentId: env.id,
-    environmentName: env.name,
-    flowName,
-    environmentSnapshot: buildEnvironmentSnapshot(env),
-  });
-  lastAppendedRecordIds = new Set();
-}
-
-function finishRecordingSession(): import('../shared/sessionTypes').TrafficSessionMeta | null {
-  const active = sessionStorage.getActiveRecording();
-  if (!active) {
-    lastAppendedRecordIds = new Set();
-    return null;
-  }
-  const completed = sessionStorage.complete(active.id);
-  lastAppendedRecordIds = new Set();
-  return completed;
-}
-
-function appendNewRecordsToActiveSession(records: CapturedRequest[]): void {
-  const active = sessionStorage.getActiveRecording();
-  if (!active) return;
-
-  const newRecords = records.filter((record) => !lastAppendedRecordIds.has(record.id));
-  if (newRecords.length === 0) return;
-
-  sessionStorage.appendRecords(active.id, newRecords);
-  for (const record of newRecords) {
-    lastAppendedRecordIds.add(record.id);
-  }
-}
-
 async function publishTrafficUpdate(): Promise<void> {
   if (!isServerRunning() || !mainWindow) return;
   try {
@@ -596,8 +542,6 @@ async function publishTrafficUpdate(): Promise<void> {
     ])
       .sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
     const merged = presentTrafficRecords(allDeduped).slice(0, 50);
-
-    appendNewRecordsToActiveSession(allDeduped.filter((record) => !record.pending));
 
     const fingerprint = buildTrafficFingerprint(merged);
     if (fingerprint === lastPublishedTrafficFingerprint) {
@@ -628,7 +572,6 @@ function rescheduleTrafficPolling(intervalMs: number): void {
 
 function startTrafficPolling(): void {
   lastPublishedTrafficFingerprint = '';
-  lastAppendedRecordIds = new Set();
   trafficPollIntervalMs = TRAFFIC_POLL_ACTIVE_MS;
   stopTrafficPolling();
   void publishTrafficUpdate();
@@ -653,7 +596,6 @@ app.whenReady().then(() => {
   processManager.setOnUnexpectedExit(async (code, stderr) => {
     stopTrafficPolling();
     stopAdbPolling();
-    finishRecordingSession();
     await removeAdbReverse(getPublicPort());
     adbReverseActive = false;
     adbReversedDevices = [];
@@ -960,7 +902,6 @@ async function stopMockServer(): Promise<{ success: boolean }> {
   }
   stopTrafficPolling();
   stopAdbPolling();
-  finishRecordingSession();
   await scrcpyMirrorService.stop();
   await removeAdbReverse(publicPort);
   adbReverseActive = false;
@@ -1334,127 +1275,6 @@ ipcMain.handle('route:execute', async (_e, routeInput: Route) => {
 ipcMain.handle('expectations:sync', async () => {
   if (!currentEnvironment || !isServerRunning()) return;
   await getAdapter().syncEnvironment(currentEnvironment);
-});
-
-ipcMain.handle('sessions:list', () => sessionStorage.list());
-
-ipcMain.handle('sessions:get', (_e, id: string) => sessionStorage.get(id));
-
-ipcMain.handle('sessions:getRecords', (_e, id: string, options?: { offset?: number; limit?: number }) => {
-  return sessionStorage.getRecords(id, options);
-});
-
-ipcMain.handle('sessions:create', (_e, options: {
-  name?: string;
-  environmentId: string;
-  environmentName: string;
-  flowName?: string;
-  primaryPlatform?: import('../shared/consumerUtils').ConsumerPlatform;
-  environmentSnapshot?: EnvironmentSnapshot;
-}) => {
-  const existing = sessionStorage.getActiveRecording();
-  if (existing) {
-    sessionStorage.complete(existing.id);
-  }
-
-  const env = reloadCurrentEnvironment();
-  return sessionStorage.create({
-    ...options,
-    environmentSnapshot: options.environmentSnapshot
-      ?? (env ? buildEnvironmentSnapshot(env) : undefined),
-  });
-});
-
-ipcMain.handle('sessions:saveCurrent', (_e, name: string, records: CapturedRequest[], options?: {
-  flowName?: string;
-  primaryPlatform?: import('../shared/consumerUtils').ConsumerPlatform;
-  notes?: string;
-}) => {
-  const env = reloadCurrentEnvironment();
-  if (!env) return null;
-
-  const session = sessionStorage.create({
-    name,
-    environmentId: env.id,
-    environmentName: env.name,
-    flowName: options?.flowName,
-    primaryPlatform: options?.primaryPlatform,
-    environmentSnapshot: buildEnvironmentSnapshot(env),
-  });
-
-  if (options?.notes) {
-    sessionStorage.updateMeta(session.id, { notes: options.notes });
-  }
-
-  if (records.length > 0) {
-    sessionStorage.appendRecords(session.id, records);
-  }
-
-  sessionStorage.complete(session.id);
-  return sessionStorage.get(session.id);
-});
-
-ipcMain.handle('sessions:complete', (_e, id: string) => sessionStorage.complete(id));
-
-ipcMain.handle('sessions:rename', (_e, id: string, name: string, notes?: string) => {
-  return sessionStorage.rename(id, name, notes);
-});
-
-ipcMain.handle('sessions:delete', (_e, id: string) => {
-  sessionStorage.delete(id);
-});
-
-ipcMain.handle('sessions:export', async (_e, id: string) => {
-  const session = sessionStorage.get(id);
-  const result = await dialog.showSaveDialog(mainWindow!, {
-    title: 'Export Session',
-    defaultPath: `${session?.name || 'session'}.mockforge-session.json`,
-    filters: [{ name: 'MockForge Session', extensions: ['json'] }],
-  });
-  if (result.canceled || !result.filePath) return false;
-  return sessionStorage.exportSession(id, result.filePath);
-});
-
-ipcMain.handle('sessions:import', async () => {
-  const result = await dialog.showOpenDialog(mainWindow!, {
-    title: 'Import Session',
-    filters: [{ name: 'MockForge Session', extensions: ['json'] }],
-    properties: ['openFile'],
-  });
-  if (result.canceled || !result.filePaths[0]) return null;
-  return sessionStorage.importSession(result.filePaths[0]);
-});
-
-ipcMain.handle('sessions:getActive', () => sessionStorage.getActiveRecording());
-
-ipcMain.handle('sessions:startRecording', () => {
-  if (!isServerRunning()) {
-    throw new Error('SERVER_NOT_RUNNING');
-  }
-  const env = reloadCurrentEnvironment();
-  if (!env) {
-    throw new Error('NO_ENVIRONMENT');
-  }
-  startRecordingSession(env);
-  const active = sessionStorage.getActiveRecording();
-  if (!active) {
-    throw new Error('FAILED_TO_START_RECORDING');
-  }
-  return active;
-});
-
-ipcMain.handle('sessions:stopRecording', () => finishRecordingSession());
-
-ipcMain.handle('sessions:compare', (_e, sessionAId: string, sessionBId: string, options?: {
-  ignorePlatformNoise?: boolean;
-  ignoreTiming?: boolean;
-}) => {
-  const sessionA = sessionStorage.get(sessionAId);
-  const sessionB = sessionStorage.get(sessionBId);
-  if (!sessionA || !sessionB) {
-    throw new Error('One or both sessions not found');
-  }
-  return compareSessions(sessionA, sessionB, options);
 });
 
 ipcMain.handle('mcp:list-clients', () => listDetectedClients());

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'fs';
+import { mkdtempSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -6,7 +6,6 @@ import { applyEnvironmentMutation } from '../shared/environmentMutations';
 import { isStaleEnvironmentSave } from '../shared/mcpBridge';
 import type { CapturedRequest, Environment } from '../shared/types';
 import { commitMutationToDisk } from '../mcp/src/commit';
-import { buildWriteMutation } from '../mcp/src/writeTools';
 
 const previousDataDir = process.env.MOCKFORGE_DATA_DIR;
 
@@ -159,46 +158,4 @@ describe('mcp disk commit', () => {
     expect(saved.message).toContain('Open MockForge');
   });
 
-  it('turns a session request into a mock mutation', () => {
-    const dataDir = mkdtempSync(join(tmpdir(), 'mockforge-mcp-session-'));
-    process.env.MOCKFORGE_DATA_DIR = dataDir;
-    const created = commitMutationToDisk({ op: 'create_environment', name: 'Only' });
-
-    const sessionId = 'session-1';
-    const sessionDir = join(dataDir, 'sessions', sessionId);
-    mkdirSync(sessionDir, { recursive: true });
-    const meta = {
-      id: sessionId,
-      name: 'Checkout',
-      environmentId: created.environment?.id,
-      environmentName: 'Only',
-      createdAt: '2026-01-01T00:00:00.000Z',
-      status: 'completed',
-      requestCount: 1,
-      consumerIds: [],
-      platforms: ['ios'],
-    };
-    writeFileSync(join(dataDir, 'sessions', 'index.json'), JSON.stringify([meta]));
-    writeFileSync(join(sessionDir, 'meta.json'), JSON.stringify(meta));
-    writeFileSync(join(sessionDir, 'records.jsonl'), `${JSON.stringify({
-      id: 'req-9',
-      timestamp: '2026-01-01T00:00:00.000Z',
-      method: 'GET',
-      path: '/api/cart',
-      headers: {},
-      responseStatus: 200,
-      responseBody: '{"items":[]}',
-    })}\n`);
-
-    const mutation = buildWriteMutation('create_mock_from_session_request', {
-      sessionId,
-      requestId: 'req-9',
-    });
-
-    expect(mutation?.op).toBe('create_mock_from_request');
-    if (mutation?.op !== 'create_mock_from_request') return;
-    expect(mutation.environmentId).toBe(created.environment?.id);
-    expect(mutation.kind).toBe('full');
-    expect(mutation.captured.path).toBe('/api/cart');
-  });
 });

@@ -197,12 +197,8 @@ export const messages: Messages = {
         body: 'Acompanhe o device Android ao lado do tráfego, com captura de tela e gravação.',
       },
       {
-        title: 'Histórico e comparação',
-        body: 'Grave sessões de tráfego e compare fluxos para detectar mudanças nas APIs.',
-      },
-      {
         title: 'Pronto para IA (MCP)',
-        body: 'Conecte assistentes compatíveis com MCP para consultar ambientes, sessões e diffs.',
+        body: 'Conecte assistentes compatíveis com MCP para consultar e editar ambientes e rotas.',
       },
     ],
   },

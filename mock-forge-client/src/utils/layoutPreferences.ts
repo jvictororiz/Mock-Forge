@@ -57,8 +57,6 @@ export function markUserSizedPanel(userSizedKey: string): void {
 
 export const EDITOR_LIST_WIDTH_KEY = 'mockforge.editorListWidth';
 export const EDITOR_LIST_USER_SIZED_KEY = 'mockforge.editorListUserSized';
-export const SESSION_DETAIL_WIDTH_KEY = 'mockforge.sessionDetailWidth';
-export const SESSION_DETAIL_USER_SIZED_KEY = 'mockforge.sessionDetailUserSized';
 export const TRAFFIC_DETAIL_WIDTH_KEY = 'mockforge.trafficDetailWidth';
 export const TRAFFIC_DETAIL_USER_SIZED_KEY = 'mockforge.trafficDetailUserSized';
 export const TRAFFIC_MIRROR_OPEN_KEY = 'mockforge.trafficMirrorOpen';
