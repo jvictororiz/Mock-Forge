@@ -105,13 +105,20 @@ let lastPublishedTrafficFingerprint = '';
 let trafficPollIntervalMs = TRAFFIC_POLL_ACTIVE_MS;
 let adbPollInterval: ReturnType<typeof setInterval> | null = null;
 const ADB_POLL_MS = 1000;
-const ADB_PROACTIVE_REFRESH_POLLS = 5;
+const ADB_PROACTIVE_REFRESH_POLLS = 60;
 let adbPollCount = 0;
 let adbReverseActive = false;
 const instabilityEvents: CapturedRequest[] = [];
 const MAX_INSTABILITY_EVENTS = 50;
 let adbReversedDevices: string[] = [];
 let activeAdbDevice: string | null = null;
+let ensureAdbReverseInFlight = false;
+let adbNoDevicePolls = 0;
+const lastInstabilityEventAt = new Map<string, number>();
+const INSTABILITY_EVENT_COOLDOWN_MS = 10_000;
+/** Consecutive empty polls before declaring the device gone (~3s grace
+ * for Wi-Fi ADB hiccups where the device briefly vanishes from adb). */
+const ADB_NO_DEVICE_GRACE_POLLS = 3;
 
 scrcpyMirrorService.onChunk((chunk) => {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -203,6 +210,12 @@ function recordInstabilityEvent(
   message: string,
   details?: Record<string, unknown>,
 ): void {
+  // The ADB watchdog polls every second; without a cooldown a persistent
+  // condition floods the traffic list with one event per poll.
+  const now = Date.now();
+  const last = lastInstabilityEventAt.get(kind) ?? 0;
+  if (now - last < INSTABILITY_EVENT_COOLDOWN_MS) return;
+  lastInstabilityEventAt.set(kind, now);
   const record = createInstabilityRecord(kind, message, details);
   instabilityEvents.unshift(record);
   if (instabilityEvents.length > MAX_INSTABILITY_EVENTS) {
@@ -219,7 +232,16 @@ function recordInstabilityEvent(
 }
 
 async function ensureAdbReverse(forceRefresh = false): Promise<void> {
-  if (!isServerRunning()) return;
+  if (!isServerRunning() || ensureAdbReverseInFlight) return;
+  ensureAdbReverseInFlight = true;
+  try {
+    await ensureAdbReverseInner(forceRefresh);
+  } finally {
+    ensureAdbReverseInFlight = false;
+  }
+}
+
+async function ensureAdbReverseInner(forceRefresh = false): Promise<void> {
 
   adbPollCount += 1;
   const shouldProactivelyRefresh = adbPollCount % ADB_PROACTIVE_REFRESH_POLLS === 0;
@@ -236,7 +258,8 @@ async function ensureAdbReverse(forceRefresh = false): Promise<void> {
   ])].filter((id) => connectedIds.includes(id));
 
   if (targets.length === 0) {
-    if (adbReverseActive || activeAdbDevice) {
+    adbNoDevicePolls += 1;
+    if ((adbReverseActive || activeAdbDevice) && adbNoDevicePolls >= ADB_NO_DEVICE_GRACE_POLLS) {
       logAdbReverse('no_devices_connected', {
         port,
         wasActive: adbReverseActive,
@@ -254,8 +277,13 @@ async function ensureAdbReverse(forceRefresh = false): Promise<void> {
     }
     return;
   }
+  adbNoDevicePolls = 0;
 
-  const missingReverse = targets.filter((id) => !getReverseActiveForDevice(id, port));
+  // Reuse the listing we already paid for instead of re-running
+  // `adb devices` + getprops + `reverse --list` per target, synchronously,
+  // on every 1s poll.
+  const reverseById = new Map(adb.devices.map((d) => [d.id, d.reverseActive]));
+  const missingReverse = targets.filter((id) => !reverseById.get(id));
   const allReversed = missingReverse.length === 0;
 
   if (adbReverseActive && allReversed && !forceRefresh && !shouldProactivelyRefresh) return;
@@ -317,10 +345,6 @@ async function ensureAdbReverse(forceRefresh = false): Promise<void> {
   }
 }
 
-function getReverseActiveForDevice(deviceId: string, port: number): boolean {
-  return listAdbDevices(port).find((d) => d.id === deviceId)?.reverseActive ?? false;
-}
-
 function startAdbPolling(): void {
   stopAdbPolling();
   adbPollCount = 0;
@@ -369,6 +393,7 @@ function reloadCurrentEnvironment(): Environment | null {
 function applyEnvironment(env: Environment): Environment {
   const prepared = prepareEnvironment(env);
   currentEnvironment = prepared;
+  envStorage.setCurrentId(prepared.id);
   return prepared;
 }
 
@@ -640,6 +665,7 @@ app.on('window-all-closed', async () => {
   void githubFeedback.cancelSignIn();
   stopTrafficPolling();
   stopAdbPolling();
+  logcatService.stopAll();
   await scrcpyMirrorService.stop();
   await removeAdbReverse(getPublicPort());
   await tcpProxy.stop();
@@ -652,6 +678,7 @@ app.on('before-quit', async () => {
   void githubFeedback.cancelSignIn();
   stopTrafficPolling();
   stopAdbPolling();
+  logcatService.stopAll();
   await scrcpyMirrorService.stop();
   await removeAdbReverse(getPublicPort());
   await tcpProxy.stop();
@@ -1056,6 +1083,35 @@ async function syncRunningEnvironment(env: Environment): Promise<void> {
   await syncProxyRouting(synced);
 }
 
+/**
+ * Apply an environment change while the server runs. A port change cannot
+ * be synced live — MockServer/proxy still listen on the old ports and the
+ * adapter would talk to the new internal port where nothing listens
+ * (ECONNREFUSED, server left half-switched). Restart instead, mirroring
+ * the MCP mutation path. `prepare` runs after the old server stops and
+ * must make the new environment current (and persisted) before restart.
+ */
+async function applyEnvironmentWhileRunning(
+  nextPort: number,
+  prepare: () => Environment,
+): Promise<Environment> {
+  const wasRunning = processManager.isRunning();
+  const previousPort = getPublicPort();
+  const restart = wasRunning && nextPort !== previousPort;
+  if (restart) await stopMockServer();
+  const prepared = prepare();
+  if (restart) {
+    const started = await startMockServer();
+    if (!started.success) {
+      throw new Error(started.error || 'Failed to restart MockServer on the new port');
+    }
+  } else if (wasRunning) {
+    await syncRunningEnvironment(prepared);
+  }
+  notifyServerStatusChanged();
+  return prepared;
+}
+
 function saveEnvironmentFromMcp(env: Environment): Environment {
   const disk = envStorage.get(env.id);
   const prepared = prepareEnvironment(bumpEnvironmentRevision(env, disk?.revision));
@@ -1159,17 +1215,15 @@ ipcMain.handle('environment:current', () => reloadCurrentEnvironment());
 ipcMain.handle('environment:set-current', (_e, id: string) => enqueueEnvironmentWrite(async () => {
   const env = envStorage.get(id);
   if (!env) return null;
-  const prepared = applyEnvironment(env);
-  if (processManager.isRunning()) {
-    await syncRunningEnvironment(prepared);
-  }
-  return prepared;
+  return applyEnvironmentWhileRunning(env.port, () => applyEnvironment(env));
 }));
 
 ipcMain.handle('environment:create', (_e, name: string, port?: number) => enqueueEnvironmentWrite(async () => {
-  const env = envStorage.create(name, port);
-  currentEnvironment = env;
-  return env;
+  // Do not make it current here: the UI activates explicitly via
+  // set-current, which restarts the server when the port differs.
+  // Switching current silently while running left status/proxy pointing
+  // at different ports.
+  return envStorage.create(name, port);
 }));
 
 ipcMain.handle('environment:save', (_e, env: Environment) => enqueueEnvironmentWrite(async (): Promise<EnvironmentSaveResult> => {
@@ -1183,11 +1237,18 @@ ipcMain.handle('environment:save', (_e, env: Environment) => enqueueEnvironmentW
     };
   }
 
-  const prepared = applyEnvironment(env);
-  envStorage.save(prepared);
-  if (processManager.isRunning()) {
-    await syncRunningEnvironment(prepared);
+  // Saving a non-current environment must not hijack the running one:
+  // persist only, leave current/server untouched.
+  if (currentEnvironment && env.id !== currentEnvironment.id) {
+    const next = prepareEnvironment(env);
+    envStorage.save(next);
+    return { environment: next, applied: true };
   }
+  const prepared = await applyEnvironmentWhileRunning(env.port, () => {
+    const next = applyEnvironment(env);
+    envStorage.save(next);
+    return next;
+  });
   return { environment: prepared, applied: true };
 }));
 

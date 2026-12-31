@@ -383,19 +383,40 @@ export function routeToExpectations(
     }
   }
 
-  // Request overrides are applied in the TCP proxy. Only register a forward
-  // expectation when the endpoint has no response mock (same route or sibling).
+  // Request overrides are applied in the TCP proxy, which selects the
+  // variant by its match rules against the pristine request. Only register
+  // forward expectations when the endpoint has no response mock (same route
+  // or sibling): one per variant (default + rule variants, mirroring
+  // responses) so the marker headers reflect the applied variant, plus a
+  // plain-forward fallback for when no variant's rules match.
   if (hasRequestMock && !responseMockedOnEndpoint) {
     const upstream = normalized.upstream || envUpstream;
     if (upstream) {
+      const variants = (normalized.requestOverrides ?? []).filter(
+        (override) => override.id === activeRequest.id || (override.rules?.length ?? 0) > 0,
+      );
+      for (const variant of variants) {
+        const isActive = variant.id === activeRequest.id;
+        expectations.push({
+          id: isActive ? `${normalized.id}-request` : `${normalized.id}-request-${variant.id}`,
+          priority: priority + (variant.rules?.length ? 10 : 0),
+          httpRequest: buildHttpRequest(normalized, variant.rules),
+          httpOverrideForwardedRequest: buildHttpOverrideForwardedRequest(
+            toRequestOverrideFields(variant),
+            upstream,
+          ),
+          times: { unlimited: true },
+        });
+      }
       expectations.push({
-        id: `${normalized.id}-request`,
-        priority,
-        httpRequest: buildHttpRequest(normalized, activeRequest.rules),
-        httpOverrideForwardedRequest: buildHttpOverrideForwardedRequest(
-          toRequestOverrideFields(activeRequest),
-          upstream,
-        ),
+        id: `${normalized.id}-request-forward`,
+        priority: priority - 10,
+        httpRequest: buildHttpRequest(normalized),
+        httpForward: {
+          host: upstream.host,
+          port: upstream.port,
+          scheme: upstream.scheme,
+        },
         times: { unlimited: true },
       });
     }
@@ -442,11 +463,21 @@ export function environmentToProxyRequestMocks(env: Environment): ProxyRequestMo
     const activeRequest = getActiveRequestOverride(normalized);
     if (!activeRequest) continue;
 
-    mocks.push({
-      method: normalized.method,
-      path: normalized.path,
-      requestOverride: toRequestOverrideFields(activeRequest),
-    });
+    // Emit the default variant plus every rule-carrying variant; the proxy
+    // selects by rules against the pristine request. Emitting only the
+    // active variant made rule variants dead configuration.
+    const variants = (normalized.requestOverrides ?? []).filter(
+      (override) => override.id === activeRequest.id || (override.rules?.length ?? 0) > 0,
+    );
+    for (const variant of variants) {
+      mocks.push({
+        method: normalized.method,
+        path: normalized.path,
+        requestOverride: toRequestOverrideFields(variant),
+        rules: variant.rules,
+        isDefault: variant.id === activeRequest.id,
+      });
+    }
   }
 
   return mocks;

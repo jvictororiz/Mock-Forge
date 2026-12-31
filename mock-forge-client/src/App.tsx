@@ -73,6 +73,7 @@ function PersistentPane({
 
 export default function App() {
   const activeTab = useAppStore((state) => state.activeTab);
+  const evidenceRecording = useAppStore((state) => state.evidenceRecording);
   const locale = useLocaleStore((state) => state.locale);
 
   useEffect(() => {
@@ -170,7 +171,7 @@ export default function App() {
       <Header />
       <main style={styles.main}>
         <ErrorBoundary>
-          <PersistentPane active={activeTab === 'traffic'} unmountOnHide>
+          <PersistentPane active={activeTab === 'traffic'} unmountOnHide={!evidenceRecording}>
             <TrafficLayout />
           </PersistentPane>
           <PersistentPane active={activeTab === 'settings'}>

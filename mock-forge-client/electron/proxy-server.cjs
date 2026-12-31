@@ -380,8 +380,6 @@ function forwardToMockServer(clientReq, clientRes, requestId, startedAt, clientI
     route: 'mockserver',
   });
   const incomingHeaders = headersToRecord(clientReq.headers);
-  const mockRoute = findRequestMockRoute(method, url, requestMockRoutes);
-  const requestOverride = mockRoute?.requestOverride;
 
   const buildTrafficMeta = (
     requestBody = '',
@@ -406,6 +404,13 @@ function forwardToMockServer(clientReq, clientRes, requestId, startedAt, clientI
   });
 
   const startForward = (bodyBuffer) => {
+    // Select the override variant only now: rule variants match against
+    // the pristine headers/query/body before any mutation.
+    const mockRoute = findRequestMockRoute(method, url, requestMockRoutes, {
+      headers: incomingHeaders,
+      body: bodyBuffer ? bodyBuffer.toString('utf8') : '',
+    });
+    const requestOverride = mockRoute?.requestOverride;
     const { headers, path } = rewriteProxyRequest(
       clientReq,
       upstreamHost,

@@ -104,6 +104,10 @@ class ScrcpyMirrorService {
   private error: string | null = null;
   private stopping = false;
   private starting = false;
+  /** Device the panel wants mirrored; unexpected death auto-restarts. */
+  private wantedDeviceId: string | null = null;
+  private restartTimer: ReturnType<typeof setTimeout> | null = null;
+  private restartDelayMs = 1000;
   private startChain: Promise<unknown> = Promise.resolve();
   private statusListeners = new Set<MirrorListener>();
   private chunkListeners = new Set<ChunkListener>();
@@ -145,6 +149,30 @@ class ScrcpyMirrorService {
     this.state = state;
     this.error = error;
     this.emitStatus();
+    if (state === 'streaming') {
+      this.restartDelayMs = 1000;
+    }
+    if (state === 'error' && this.wantedDeviceId && !this.stopping) {
+      this.scheduleRestart();
+    }
+  }
+
+  /**
+   * A transient drop (Wi-Fi ADB hiccup, scrcpy-server death) used to leave
+   * the mirror in a permanent error state until the panel remounted.
+   * Retry with backoff while the panel still wants this device.
+   */
+  private scheduleRestart(): void {
+    if (this.restartTimer) return;
+    const deviceId = this.wantedDeviceId;
+    if (!deviceId) return;
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = null;
+      if (this.wantedDeviceId === deviceId && this.state === 'error') {
+        void this.start(deviceId);
+      }
+    }, this.restartDelayMs);
+    this.restartDelayMs = Math.min(this.restartDelayMs * 2, 15000);
   }
 
   private async resolveServerPath(): Promise<string | null> {
@@ -184,6 +212,11 @@ class ScrcpyMirrorService {
   }
 
   async start(deviceId: string): Promise<{ success: boolean; error?: string }> {
+    this.wantedDeviceId = deviceId;
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
     const resultPromise = this.startChain.then(() => this.startInternal(deviceId));
     this.startChain = resultPromise.then(() => undefined, () => undefined);
     return resultPromise;
@@ -700,6 +733,11 @@ class ScrcpyMirrorService {
   }
 
   async stop(): Promise<void> {
+    this.wantedDeviceId = null;
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
     const stopPromise = this.startChain.then(() => this.stopInternal());
     this.startChain = stopPromise.then(() => undefined, () => undefined);
     await stopPromise;

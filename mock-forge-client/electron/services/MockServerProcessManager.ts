@@ -187,9 +187,12 @@ export class MockServerProcessManager {
       child.on('exit', (code) => {
         const wasStarted = this.started;
         const pid = this.childPid;
-        this.process = null;
-        this.childPid = null;
-        this.started = false;
+        // Identity check: a stale exit must not clear a successor's refs.
+        if (this.process === child) {
+          this.process = null;
+          this.childPid = null;
+          this.started = false;
+        }
 
         if (!resolved) {
           finish({
@@ -223,12 +226,16 @@ export class MockServerProcessManager {
 
     if (proc) {
       await new Promise<void>((resolve) => {
-        proc.once('exit', () => resolve());
+        let exited = false;
+        proc.once('exit', () => {
+          exited = true;
+          resolve();
+        });
         proc.kill('SIGTERM');
 
         this.forceKillTimer = setTimeout(() => {
           this.forceKillTimer = null;
-          if (!proc.killed) {
+          if (!exited) {
             try {
               proc.kill('SIGKILL');
             } catch {

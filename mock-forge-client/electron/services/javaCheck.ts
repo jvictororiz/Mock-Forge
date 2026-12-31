@@ -50,13 +50,20 @@ export function getJavaExecutable(): string | null {
   return 'java';
 }
 
+const javaVersionCache = new Map<string, { major: number; line: string } | null>();
+
 function readJavaVersion(javaExecutable: string): { major: number; line: string } | null {
+  const cached = javaVersionCache.get(javaExecutable);
+  if (cached !== undefined) return cached;
   try {
-    const output = execSync(`"${javaExecutable}" -version 2>&1`, { encoding: 'utf-8' });
+    const output = execSync(`"${javaExecutable}" -version 2>&1`, { encoding: 'utf-8', timeout: 5000 });
     const versionMatch = output.match(/version "(\d+)/);
     const majorVersion = versionMatch ? parseInt(versionMatch[1], 10) : 0;
-    return { major: majorVersion, line: output.split('\n')[0] };
+    const result = { major: majorVersion, line: output.split('\n')[0] };
+    javaVersionCache.set(javaExecutable, result);
+    return result;
   } catch {
+    javaVersionCache.set(javaExecutable, null);
     return null;
   }
 }

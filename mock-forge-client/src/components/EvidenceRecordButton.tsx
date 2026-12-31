@@ -252,6 +252,9 @@ export function EvidenceRecordButton({ canvasRef, deviceId, enabled }: Props) {
     setEventCount(0);
     setElapsedMs(0);
     setRecording(true);
+    // Keep the Traffic pane mounted across tab switches while recording;
+    // otherwise unmountOnHide salvages a truncated evidence.
+    useAppStore.getState().setEvidenceRecording(true);
   };
 
   const finalizeRecording = async () => {
@@ -295,6 +298,7 @@ export function EvidenceRecordButton({ canvasRef, deviceId, enabled }: Props) {
     } finally {
       phaseRef.current = 'idle';
       recorderRef.current = null;
+      useAppStore.getState().setEvidenceRecording(false);
       if (mountedRef.current) {
         setBusy(false);
         setRecording(false);

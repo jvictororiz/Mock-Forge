@@ -3,9 +3,13 @@ import { resolveAdbPath } from '../utils/adbPath';
 import { getShellEnv } from '../utils/shellEnv';
 
 let trackerProcess: ChildProcess | null = null;
+let trackerWanted = false;
+let trackerRestartTimer: ReturnType<typeof setTimeout> | null = null;
+let trackerRestartDelayMs = 1000;
 
 export function startAdbDeviceTracker(onChange: () => void): void {
   stopAdbDeviceTracker();
+  trackerWanted = true;
 
   const adb = resolveAdbPath();
   if (!adb) return;
@@ -25,20 +29,32 @@ export function startAdbDeviceTracker(onChange: () => void): void {
     onChange();
   });
 
-  child.on('exit', () => {
-    if (trackerProcess === child) {
-      trackerProcess = null;
-    }
-  });
-
-  child.on('error', () => {
-    if (trackerProcess === child) {
-      trackerProcess = null;
-    }
-  });
+  // If adb track-devices dies on its own (adb server restart, Wi-Fi ADB
+  // churn), restart it with backoff while polling wants it; the 1s poll
+  // covers the gap but should not be the only signal forever.
+  let handled = false;
+  const onGone = () => {
+    if (handled || trackerProcess !== child) return;
+    handled = true;
+    trackerProcess = null;
+    if (!trackerWanted) return;
+    trackerRestartTimer = setTimeout(() => {
+      trackerRestartTimer = null;
+      if (trackerWanted && !trackerProcess) startAdbDeviceTracker(onChange);
+    }, trackerRestartDelayMs);
+    trackerRestartDelayMs = Math.min(trackerRestartDelayMs * 2, 10000);
+  };
+  child.on('exit', onGone);
+  child.on('error', onGone);
+  trackerRestartDelayMs = 1000;
 }
 
 export function stopAdbDeviceTracker(): void {
+  trackerWanted = false;
+  if (trackerRestartTimer) {
+    clearTimeout(trackerRestartTimer);
+    trackerRestartTimer = null;
+  }
   const child = trackerProcess;
   trackerProcess = null;
   if (!child) return;

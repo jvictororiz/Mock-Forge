@@ -279,6 +279,9 @@ type EditorTab = 'request' | 'response';
 interface AppState {
   activeTab: Tab;
   setActiveTab: (tab: Tab) => void;
+  /** True while an evidence recording runs; keeps the Traffic pane mounted. */
+  evidenceRecording: boolean;
+  setEvidenceRecording: (recording: boolean) => void;
   settingsTab: SettingsTab;
   setSettingsTab: (tab: SettingsTab) => void;
   openDevicesSettings: () => void;
@@ -324,6 +327,8 @@ interface AppState {
 export const useAppStore = create<AppState>((set, get) => ({
   activeTab: 'traffic',
   setActiveTab: (tab) => set({ activeTab: tab }),
+  evidenceRecording: false,
+  setEvidenceRecording: (recording) => set({ evidenceRecording: recording }),
   settingsTab: 'server',
   setSettingsTab: (tab) => set({ settingsTab: tab }),
   openDevicesSettings: () => set({ activeTab: 'settings', settingsTab: 'devices' }),

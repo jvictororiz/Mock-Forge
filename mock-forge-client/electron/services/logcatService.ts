@@ -17,6 +17,8 @@ class LogcatService {
   private nextId = 1;
   private listener: EntriesListener | null = null;
   private consumers = 0;
+  private restartTimer: ReturnType<typeof setTimeout> | null = null;
+  private restartDelayMs = 1000;
 
   onEntries(listener: EntriesListener): void {
     this.listener = listener;
@@ -46,20 +48,44 @@ class LogcatService {
     this.buffer = '';
 
     const proc = this.proc;
+    proc.stderr?.on('data', () => { /* drain: undrained stderr can block adb */ });
     proc.stdout?.setEncoding('utf8');
     proc.stdout?.on('data', (chunk: string) => this.consume(chunk));
     // Identity check: a stale exit/error from a replaced process must not
-    // clear the reference to its successor.
-    const clearIfCurrent = () => {
-      if (this.proc === proc) {
-        this.proc = null;
-        this.deviceId = null;
+    // clear the reference to its successor. If the stream dies on its own
+    // (Wi-Fi ADB hiccup, device reboot) while someone still needs it,
+    // restart with backoff instead of silently going dark until the user
+    // toggles the panel/recording.
+    let handled = false;
+    const onGone = () => {
+      if (handled || this.proc !== proc) return;
+      handled = true;
+      const deviceId = this.deviceId;
+      this.proc = null;
+      this.deviceId = null;
+      if (this.consumers > 0 && deviceId) {
+        this.restartTimer = setTimeout(() => {
+          this.restartTimer = null;
+          if (this.consumers > 0 && !this.proc) {
+            // Re-acquire without inflating the refcount.
+            this.consumers -= 1;
+            this.start(deviceId);
+          }
+        }, this.restartDelayMs);
+        this.restartDelayMs = Math.min(this.restartDelayMs * 2, 5000);
       }
     };
-    proc.on('exit', clearIfCurrent);
-    proc.on('error', clearIfCurrent);
+    proc.on('exit', onGone);
+    proc.on('error', onGone);
+    this.restartDelayMs = 1000;
 
     return { success: true };
+  }
+
+  /** Force-stop regardless of refcount (app quit): no orphan adb logcat. */
+  stopAll(): { success: boolean } {
+    this.consumers = 0;
+    return this.stopProcess();
   }
 
   stop(): { success: boolean } {
@@ -71,6 +97,10 @@ class LogcatService {
   }
 
   private stopProcess(): { success: boolean } {
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
     // Deliver the last partial batch instead of dropping up to 120ms of
     // entries (analytics/errors right before a recording stops).
     this.flush();

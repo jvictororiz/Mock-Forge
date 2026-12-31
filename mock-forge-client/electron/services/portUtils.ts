@@ -28,7 +28,7 @@ function getPidsOnPort(port: number): number[] {
   }
 
   try {
-    const output = execSync(`lsof -ti tcp:${port}`, { encoding: 'utf-8', stdio: 'pipe' }).trim();
+    const output = execSync(`lsof -ti tcp:${port} -sTCP:LISTEN`, { encoding: 'utf-8', stdio: 'pipe' }).trim();
     if (!output) return [];
     return output
       .split('\n')
