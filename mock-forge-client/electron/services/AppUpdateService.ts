@@ -1,8 +1,8 @@
 import { execFile, spawn } from 'child_process';
 import { app, net, shell } from 'electron';
-import { chmodSync, writeFileSync } from 'fs';
+import { accessSync, chmodSync, constants, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { dirname, join } from 'path';
 import { promisify } from 'util';
 import {
   type AppUpdateCheckResult,
@@ -10,6 +10,7 @@ import {
   CASK_TOKEN,
   brewInstallCommand,
   brewUpgradeScript,
+  macZipSwapScript,
   githubLatestReleasePageUrl,
   parseBrewLivecheck,
   releaseFromTag,
@@ -105,6 +106,32 @@ export async function applyAppUpdate(
     }
     await prepareToReplace?.();
     startBrewUpgradeAndQuit(info.latestVersion, info.caskUrl, locale);
+    return { success: true };
+  }
+
+  if (info.method === 'mac-zip') {
+    if (!info.downloadUrl || !info.assetName) {
+      return { success: false, error: 'macOS update package is missing from the release' };
+    }
+    const appPath = currentMacAppPath();
+    if (!appPath || !isWritable(dirname(appPath))) {
+      // Cannot swap the bundle in place (e.g. running from the DMG or a
+      // read-only location): fall back to the manual DMG install.
+      if (info.fallbackDownloadUrl && info.fallbackAssetName) {
+        const dmgDest = join(app.getPath('downloads'), info.fallbackAssetName);
+        await downloadFile(info.fallbackDownloadUrl, dmgDest, onProgress);
+        const openError = await shell.openPath(dmgDest);
+        if (openError) {
+          return { success: false, error: openError };
+        }
+        return { success: true };
+      }
+      return { success: false, error: 'MockForge cannot replace itself in its current location' };
+    }
+    const dest = join(app.getPath('temp'), info.assetName);
+    await downloadFile(info.downloadUrl, dest, onProgress);
+    await prepareToReplace?.();
+    startMacZipSwapAndQuit(dest, appPath, locale);
     return { success: true };
   }
 
@@ -282,6 +309,69 @@ function startBrewUpgradeAndQuit(version: string, caskUrl: string | null, locale
     version,
     caskUrl,
     caskPath,
+    statusPath,
+  }), 'utf8');
+  chmodSync(scriptPath, 0o755);
+  writeFileSync(uiPath, macUpdateWindowScript(), 'utf8');
+
+  const worker = spawn('/bin/bash', [scriptPath], {
+    detached: true,
+    stdio: 'ignore',
+    env: getShellEnv(),
+  });
+  worker.unref();
+
+  if (worker.pid) {
+    const windowProcess = spawn('/usr/bin/osascript', [
+      uiPath,
+      String(worker.pid),
+      statusPath,
+      scriptPath,
+      copy.title,
+      copy.closing,
+      copy.installing,
+      copy.opening,
+      copy.failed,
+      copy.retry,
+      copy.close,
+    ], {
+      detached: true,
+      stdio: 'ignore',
+      env: getShellEnv(),
+    });
+    windowProcess.unref();
+  }
+  quitSoon();
+}
+
+
+/** /Applications/MockForge.app when running from an installed bundle, else null. */
+function currentMacAppPath(): string | null {
+  const exe = app.getPath('exe');
+  const appPath = dirname(dirname(dirname(exe)));
+  return appPath.endsWith('.app') ? appPath : null;
+}
+
+function isWritable(path: string): boolean {
+  try {
+    accessSync(path, constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function startMacZipSwapAndQuit(zipPath: string, appPath: string, locale?: string): void {
+  const stamp = Date.now();
+  const scriptPath = join(tmpdir(), `mockforge-zip-upgrade-${stamp}.sh`);
+  const statusPath = join(tmpdir(), `mockforge-update-status-${stamp}.txt`);
+  const uiPath = join(tmpdir(), `mockforge-update-ui-${stamp}.applescript`);
+  const copy = updateWindowCopy(locale || '');
+  writeFileSync(statusPath, 'closing', 'utf8');
+  writeFileSync(scriptPath, macZipSwapScript({
+    pid: process.pid,
+    zipPath,
+    appPath,
     statusPath,
   }), 'utf8');
   chmodSync(scriptPath, 0o755);

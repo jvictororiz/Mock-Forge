@@ -4,6 +4,8 @@ import {
   compareVersions,
   macDmgAssetName,
   macDmgAssetNameLegacy,
+  macZipAssetName,
+  macZipSwapScript,
   mergeBackgroundUpdateCheck,
   parseBrewLivecheck,
   releaseFromTag,
@@ -209,6 +211,22 @@ describe('resolveUpdatePlan', () => {
     expect(plan.brewInstallCommand).toBe('brew install --cask jvictororiz/homebrew-mockforge/mockforge');
   });
 
+  it('updates a DMG install in place from the ZIP, keeping the DMG as fallback', () => {
+    const plan = resolveUpdatePlan({
+      currentVersion: '0.7.4',
+      release: release('v0.8.0', [macDmgAssetName('arm64'), macZipAssetName('arm64')]),
+      platform: 'darwin',
+      arch: 'arm64',
+      brewCaskInstalled: false,
+    });
+
+    expect(plan.available).toBe(true);
+    expect(plan.method).toBe('mac-zip');
+    expect(plan.assetName).toBe('MockForge-mac-arm64.zip');
+    expect(plan.fallbackAssetName).toBe('MockForge-mac-arm64.dmg');
+    expect(plan.fallbackDownloadUrl).toContain('MockForge-mac-arm64.dmg');
+  });
+
   it('falls back to the DMG when Homebrew did not install the app', () => {
     const plan = resolveUpdatePlan({
       currentVersion: '0.7.4',
@@ -304,5 +322,22 @@ describe('mergeBackgroundUpdateCheck', () => {
     const next = check({});
 
     expect(mergeBackgroundUpdateCheck(previous, next)).toBe(next);
+  });
+});
+
+describe('macZipSwapScript', () => {
+  it('swaps the bundle, strips quarantine and restores on failure', () => {
+    const script = macZipSwapScript({
+      pid: 123,
+      zipPath: '/tmp/MockForge-mac-arm64.zip',
+      appPath: '/Applications/MockForge.app',
+      statusPath: '/tmp/status.txt',
+    });
+    expect(script).toContain('while kill -0 123');
+    expect(script).toContain('ditto -x -k');
+    expect(script).toContain('xattr -dr com.apple.quarantine');
+    expect(script).toContain('mockforge-backup');
+    expect(script).toContain('set_status failed');
+    expect(script).toContain('open "$app_path"');
   });
 });

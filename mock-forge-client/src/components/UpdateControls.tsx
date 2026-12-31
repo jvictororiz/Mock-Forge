@@ -56,8 +56,10 @@ export function UpdateControls({ compact = false }: { compact?: boolean }) {
     ? t.settings.updateMethodWindows
     : result?.method === 'mac-brew'
       ? t.settings.updateMethodBrew
-      : result?.method === 'mac-dmg'
-        ? t.settings.updateMethodDmg
+      : result?.method === 'mac-zip'
+        ? t.settings.updateMethodZip
+        : result?.method === 'mac-dmg'
+          ? t.settings.updateMethodDmg
         : result?.available
           ? t.settings.updateNoPackage
           : null;

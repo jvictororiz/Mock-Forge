@@ -4,7 +4,7 @@ export const CASK_TOKEN = 'mockforge';
 export const APP_PRODUCT_NAME = 'MockForge';
 export const UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 
-export type AppUpdateMethod = 'windows-setup' | 'mac-brew' | 'mac-dmg';
+export type AppUpdateMethod = 'windows-setup' | 'mac-brew' | 'mac-zip' | 'mac-dmg';
 
 export type GithubReleaseAsset = {
   name: string;
@@ -28,6 +28,9 @@ export type AppUpdateCheckResult = {
   notes: string;
   assetName: string | null;
   downloadUrl: string | null;
+  /** Manual-install fallback (macOS DMG) when the automatic path cannot run. */
+  fallbackAssetName?: string | null;
+  fallbackDownloadUrl?: string | null;
   caskUrl: string | null;
   brewInstallCommand: string;
   packaged: boolean;
@@ -107,6 +110,7 @@ export function releaseFromTag(tag: string): GithubRelease {
   for (const arch of RELEASE_ARCHS) {
     names.add(macDmgAssetName(arch));
     names.add(macDmgAssetNameLegacy(version, arch));
+    names.add(macZipAssetName(arch));
     names.add(windowsSetupAssetName(arch));
     names.add(windowsSetupAssetNameLegacy(version, arch));
   }
@@ -159,6 +163,79 @@ export function updateWindowCopy(locale: string): UpdateWindowCopy {
     retry: 'Try again',
     close: 'Close',
   };
+}
+
+
+/**
+ * Replaces the installed .app with the one inside the downloaded ZIP, then
+ * relaunches. On any failure the previous app is restored and reopened, so a
+ * broken update never leaves the user without MockForge.
+ */
+export function macZipSwapScript(input: {
+  pid: number;
+  zipPath: string;
+  appPath: string;
+  statusPath?: string;
+}): string {
+  if (!Number.isInteger(input.pid) || input.pid < 0) {
+    throw new Error('Invalid process id for the macOS ZIP update script');
+  }
+  const zipPath = shellQuote(input.zipPath);
+  const appPath = shellQuote(input.appPath);
+  const statusPath = shellQuote(input.statusPath ?? '');
+  return `#!/bin/bash
+export PATH="/usr/bin:/bin:\$PATH"
+log="\${HOME}/Library/Logs/MockForge/update.log"
+mkdir -p "\$(dirname "\$log")" 2>/dev/null || true
+exec >>"\$log" 2>&1
+echo "---- \$(date) mac-zip update ----"
+status_path=${statusPath}
+set_status() {
+  if [ -n "\$status_path" ]; then
+    printf '%s' "\$1" > "\$status_path"
+  fi
+}
+zip_path=${zipPath}
+app_path=${appPath}
+staging="\$(mktemp -d /tmp/mockforge-update.XXXXXX)"
+backup="\${app_path}.mockforge-backup"
+fail() {
+  echo "mac-zip update failed: \$1"
+  if [ ! -d "\$app_path" ] && [ -d "\$backup" ]; then
+    mv "\$backup" "\$app_path" || echo "restore failed: \$?"
+  fi
+  rm -rf "\$staging" "\$zip_path"
+  set_status failed
+  open "\$app_path" || true
+  exit 1
+}
+set_status closing
+while kill -0 ${input.pid} 2>/dev/null; do
+  sleep 0.2
+done
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if ! pgrep -f "/MockForge.app/Contents/MacOS/" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.3
+done
+sleep 0.4
+set_status installing
+ditto -x -k "\$zip_path" "\$staging" || fail "unzip"
+new_app="\$staging/MockForge.app"
+[ -d "\$new_app" ] || fail "MockForge.app missing in zip"
+rm -rf "\$backup"
+mv "\$app_path" "\$backup" || fail "could not move current app aside"
+if ! mv "\$new_app" "\$app_path"; then
+  fail "could not move new app into place"
+fi
+xattr -dr com.apple.quarantine "\$app_path" 2>/dev/null || true
+rm -rf "\$backup" "\$staging" "\$zip_path"
+set_status opening
+open "\$app_path" || fail "could not reopen"
+set_status done
+echo "mac-zip update done"
+`;
 }
 
 export function brewUpgradeScript(input: {
@@ -366,6 +443,17 @@ export function findWindowsSetupAsset(
   );
 }
 
+export function macZipAssetName(arch: string): string {
+  return `${APP_PRODUCT_NAME}-mac-${normalizeArch(arch)}.zip`;
+}
+
+export function findMacZipAsset(
+  assets: GithubReleaseAsset[],
+  arch: string,
+): GithubReleaseAsset | null {
+  return findAsset(assets, macZipAssetName(arch));
+}
+
 export function findMacDmgAsset(
   assets: GithubReleaseAsset[],
   version: string,
@@ -438,6 +526,17 @@ export function resolveUpdatePlan(input: UpdatePlanInput): AppUpdateCheckResult 
         assetName: asset?.name ?? caskAsset?.name ?? 'mockforge.rb',
         downloadUrl: asset?.browser_download_url ?? null,
         caskUrl,
+      };
+    }
+    const zipAsset = findMacZipAsset(input.release.assets, input.arch);
+    if (zipAsset) {
+      return {
+        ...available,
+        method: 'mac-zip',
+        assetName: zipAsset.name,
+        downloadUrl: zipAsset.browser_download_url,
+        fallbackAssetName: asset?.name ?? null,
+        fallbackDownloadUrl: asset?.browser_download_url ?? null,
       };
     }
     if (!asset) {

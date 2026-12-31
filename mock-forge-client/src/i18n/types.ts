@@ -86,6 +86,7 @@ export type Translation = {
     updateMethodWindows: string;
     updateMethodBrew: string;
     updateMethodDmg: string;
+    updateMethodZip: string;
     updateDevHint: string;
     updateNoPackage: string;
     updateFailed: (error: string) => string;
