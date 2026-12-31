@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../hooks/useI18n';
+import { emitEvidenceDeepLink } from '../utils/evidenceBus';
 import {
   LOGCAT_LEVEL_ORDER,
   extractAnalyticsEvent,
@@ -167,6 +168,8 @@ export function LogcatPanel({ deviceId }: { deviceId: string }) {
     const result = await window.mockforge.adb.openDeepLink(deviceId, trimmed);
     if (!result.success) {
       setDeepLinkError(result.error || t.mirror.deepLinkFailed);
+    } else {
+      emitEvidenceDeepLink(trimmed);
     }
   };
 

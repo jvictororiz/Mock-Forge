@@ -2,6 +2,7 @@ import type { Environment, Route, CapturedRequest, ServerStatus, AdbDevice, Mock
 import type { EnvironmentChangedPayload, EnvironmentSaveResult } from './mcpBridge';
 import type { AppUpdateCheckResult } from './appUpdate';
 import type { LogcatEntry } from './logcat';
+import type { EvidenceEvent, EvidenceMeta, EvidenceRecord } from './evidence';
 import type { AdbPairingStatus } from './adbPairing';
 import type { McpClientId, McpClientInfo, McpIntegrationResult, McpManualConfig } from './mcpTypes';
 import type { FeedbackErrorCode, GitHubFeedbackStatus } from './githubFeedback';
@@ -69,6 +70,20 @@ export interface MockForgeAPI {
     start: (deviceId: string) => Promise<{ success: boolean; error?: string }>;
     stop: () => Promise<{ success: boolean }>;
     onEntries: (callback: (entries: LogcatEntry[]) => void) => () => void;
+  };
+  evidences: {
+    list: () => Promise<EvidenceMeta[]>;
+    get: (id: string) => Promise<EvidenceRecord | null>;
+    save: (input: {
+      name: string;
+      durationMs: number;
+      deviceId: string | null;
+      mimeType: string;
+      events: EvidenceEvent[];
+      video: ArrayBuffer;
+    }) => Promise<EvidenceRecord>;
+    delete: (id: string) => Promise<boolean>;
+    export: (id: string) => Promise<{ success: boolean; canceled?: boolean; path?: string; error?: string }>;
   };
   mirror: {
     status: () => Promise<MirrorStatus>;
