@@ -16,16 +16,20 @@ class LogcatService {
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private nextId = 1;
   private listener: EntriesListener | null = null;
+  private consumers = 0;
 
   onEntries(listener: EntriesListener): void {
     this.listener = listener;
   }
 
   start(deviceId: string): { success: boolean; error?: string } {
+    // Reference-counted: the logcat panel and an evidence recording can
+    // both need the stream; one stopping must not kill it for the other.
+    this.consumers += 1;
     if (this.proc && this.deviceId === deviceId) {
       return { success: true };
     }
-    this.stop();
+    this.stopProcess();
 
     const adb = resolveAdbPath() ?? 'adb';
     try {
@@ -35,6 +39,7 @@ class LogcatService {
         stdio: ['ignore', 'pipe', 'pipe'],
       });
     } catch (error) {
+      this.consumers = Math.max(0, this.consumers - 1);
       return { success: false, error: (error as Error).message };
     }
     this.deviceId = deviceId;
@@ -55,6 +60,14 @@ class LogcatService {
   }
 
   stop(): { success: boolean } {
+    this.consumers = Math.max(0, this.consumers - 1);
+    if (this.consumers > 0) {
+      return { success: true };
+    }
+    return this.stopProcess();
+  }
+
+  private stopProcess(): { success: boolean } {
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;

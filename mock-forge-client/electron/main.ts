@@ -1,8 +1,9 @@
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, net, protocol, screen, shell } from 'electron';
 import type { MenuItemConstructorOptions } from 'electron';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'fs';
 import { arch, release, tmpdir } from 'os';
 import { dirname, join } from 'path';
+import { pathToFileURL } from 'url';
 import { MockServerProcessManager } from './services/MockServerProcessManager';
 import { MockServerAdapter, routeToExpectation, upsertRouteFromCapturedRequest, createFullMockRouteFromCaptured, createFullMockRoutesFromCaptured, environmentToInterceptRoutes, environmentToProxyRequestMocks } from './services/MockServerAdapter';
 import { EnvironmentStorage } from './services/EnvironmentStorage';
@@ -16,6 +17,8 @@ import { logAdbReverse } from './adbReverseLog';
 import { setupAdbReverse, removeAdbReverse, getAdbStatus, connectAdbDevice, setupReverseForDevice, listAdbDevices } from './services/adbReverse';
 import { scrcpyMirrorService, getMirrorStatus } from './services/scrcpyMirror';
 import { logcatService, openDeepLink } from './services/logcatService';
+import { evidenceStorage } from './services/EvidenceStorage';
+import type { EvidenceEvent } from '../shared/evidence';
 import { adbPairingService } from './services/adbPairingService';
 import { copyMediaFileToClipboard } from './utils/mirrorCaptureClipboard';
 import { DEFAULT_PORT } from '../shared/constants';
@@ -587,7 +590,17 @@ function stopTrafficPolling(): void {
   }
 }
 
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'mockforge-evidence', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+]);
+
 app.whenReady().then(() => {
+  protocol.handle('mockforge-evidence', (request) => {
+    const id = new URL(request.url).hostname;
+    const videoPath = evidenceStorage.videoPath(id);
+    if (!videoPath) return new Response('Not found', { status: 404 });
+    return net.fetch(pathToFileURL(videoPath).toString());
+  });
   applyAppIcon();
   setupApplicationMenu();
   instabilityLog.setLogDirectory(app.getPath('logs'));
@@ -825,6 +838,43 @@ ipcMain.handle('mirror:save-recording', async (_e, data: ArrayBuffer, mimeType: 
       success: false,
       error: error instanceof Error ? error.message : 'Failed to save recording',
     };
+  }
+});
+
+
+ipcMain.handle('evidences:list', () => evidenceStorage.list());
+ipcMain.handle('evidences:get', (_e, id: string) => evidenceStorage.get(id));
+ipcMain.handle('evidences:save', (_e, input: {
+  name: string;
+  durationMs: number;
+  deviceId: string | null;
+  mimeType: string;
+  events: EvidenceEvent[];
+  video: ArrayBuffer;
+}) => evidenceStorage.save({ ...input, video: Buffer.from(input.video) }));
+ipcMain.handle('evidences:delete', (_e, id: string) => evidenceStorage.delete(id));
+ipcMain.handle('evidences:export', async (_e, id: string) => {
+  const record = evidenceStorage.get(id);
+  const videoPath = evidenceStorage.videoPath(id);
+  if (!record || !videoPath) return { success: false, error: 'Evidence not found' };
+  const extension = record.meta.mimeType.includes('mp4') ? 'mp4' : 'webm';
+  const result = await dialog.showSaveDialog(mainWindow!, {
+    title: 'Export evidence',
+    defaultPath: join(app.getPath('videos'), 'MockForge', `${record.meta.name}.${extension}`),
+    filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+  });
+  if (result.canceled || !result.filePath) return { success: false, canceled: true };
+  try {
+    ensureParentDirectory(result.filePath);
+    copyFileSync(videoPath, result.filePath);
+    writeFileSync(
+      result.filePath.replace(new RegExp(`\\.${extension}$`), '.timeline.json'),
+      JSON.stringify(record, null, 2),
+      'utf8',
+    );
+    return { success: true, path: result.filePath };
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : 'Export failed' };
   }
 });
 

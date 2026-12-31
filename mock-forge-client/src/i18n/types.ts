@@ -220,6 +220,26 @@ export type Translation = {
   evidences: {
     title: string;
     body: string;
+    recordAdvanced: string;
+    sourceAnalytics: string;
+    sourceEndpoints: string;
+    sourceErrors: string;
+    sourceDeepLinks: string;
+    filterPlaceholder: string;
+    startRecording: string;
+    stopRecording: string;
+    saved: string;
+    empty: string;
+    events: string;
+    compare: string;
+    compareHint: string;
+    onlyHere: string;
+    export: string;
+    delete: string;
+    deleteConfirm: string;
+    back: string;
+    timeline: string;
+    selectTwo: string;
   };
   routes: {
     title: string;

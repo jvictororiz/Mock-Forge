@@ -7,6 +7,7 @@ import {
   canvasToPngBlob,
 } from '../utils/mirrorCapture';
 import { MirrorCaptureDialog, type MirrorCaptureDialogState } from './MirrorCaptureDialog';
+import { EvidenceRecordButton } from './EvidenceRecordButton';
 import { MirrorCameraIcon, MirrorRecordIcon } from './MirrorToolbarIcons';
 
 interface MirrorCaptureToolbarProps {
@@ -136,6 +137,8 @@ export function MirrorCaptureToolbar({ canvasRef, deviceId, enabled }: MirrorCap
         >
           <MirrorRecordIcon stopping={recording} />
         </button>
+
+        <EvidenceRecordButton canvasRef={canvasRef} deviceId={deviceId} enabled={canCapture && !recording} />
       </div>
 
       <MirrorCaptureDialog

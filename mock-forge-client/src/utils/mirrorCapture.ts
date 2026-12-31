@@ -92,7 +92,7 @@ export class MirrorCanvasRecorder {
     return this.recorder?.state === 'recording';
   }
 
-  start(canvas: HTMLCanvasElement): void {
+  start(canvas: HTMLCanvasElement, videoBitsPerSecond = 2_500_000): void {
     if (this.recording) return;
 
     const mimeType = pickRecordingMimeType();
@@ -105,7 +105,7 @@ export class MirrorCanvasRecorder {
     this.stream = canvas.captureStream(30);
     this.recorder = new MediaRecorder(this.stream, {
       mimeType,
-      videoBitsPerSecond: 2_500_000,
+      videoBitsPerSecond,
     });
 
     this.recorder.ondataavailable = (event) => {

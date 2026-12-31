@@ -97,6 +97,13 @@ const api: MockForgeAPI = {
       return () => ipcRenderer.removeListener('mirror:state', handler);
     },
   },
+  evidences: {
+    list: () => ipcRenderer.invoke('evidences:list'),
+    get: (id) => ipcRenderer.invoke('evidences:get', id),
+    save: (input) => ipcRenderer.invoke('evidences:save', input),
+    delete: (id) => ipcRenderer.invoke('evidences:delete', id),
+    export: (id) => ipcRenderer.invoke('evidences:export', id),
+  },
   logcat: {
     start: (deviceId) => ipcRenderer.invoke('logcat:start', deviceId),
     stop: () => ipcRenderer.invoke('logcat:stop'),
