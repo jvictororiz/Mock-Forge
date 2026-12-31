@@ -58,6 +58,15 @@
   "build": {
     "appId": "com.mockforge.app",
     "productName": "MockForge",
+    "fileAssociations": [
+      {
+        "ext": "mockforge",
+        "name": "MockForge Evidence",
+        "description": "MockForge advanced evidence (video + timeline)",
+        "role": "Viewer",
+        "mimeType": "application/x-mockforge-evidence"
+      }
+    ],
     "mac": {
       "category": "public.app-category.developer-tools",
       "icon": "resources/icon.icns",

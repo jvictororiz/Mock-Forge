@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'fs';
 import { homedir } from 'os';
-import { basename, join } from 'path';
+import { basename, join, resolve, sep } from 'path';
 import { randomUUID } from 'crypto';
 import type { EvidenceEvent, EvidenceMeta, EvidenceRecord } from '../../shared/evidence';
 
@@ -30,26 +30,63 @@ export function sanitizeEvidenceName(name: unknown, fallback: string): string {
 
 const KINDS = new Set(['analytics', 'endpoint', 'error', 'deeplink']);
 
+// Imported .mockforge files are untrusted: cap what a crafted timeline
+// can make the library store and the renderer draw. Real recordings are
+// orders of magnitude below every limit here.
+const MAX_EVENTS = 50_000;
+const MAX_PARAMS = 64;
+const MAX_PARAM_KEY = 200;
+const MAX_PARAM_VALUE = 2_000;
+const MAX_TITLE = 500;
+const MAX_SUBTITLE = 2_000;
+const MAX_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Only the two containers the recorder produces; anything else in a
+ * hand-edited/imported meta (codecs params, text/html, ...) is dropped
+ * so protocol/clipboard consumers always see a plain video MIME. */
+export function canonicalEvidenceMime(mimeType: unknown): string {
+  return typeof mimeType === 'string' && mimeType.includes('mp4') ? 'video/mp4' : 'video/webm';
+}
+
+function capped(value: unknown, max: number): string | undefined {
+  return typeof value === 'string' ? value.slice(0, max) : undefined;
+}
+
+function cappedDuration(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.min(MAX_DURATION_MS, Math.max(0, value))
+    : 0;
+}
+
 function sanitizeParams(value: unknown): Record<string, string> | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const params: Record<string, string> = {};
   for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
+    if (Object.keys(params).length >= MAX_PARAMS) break;
     if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
-      params[key] = String(v);
+      params[key.slice(0, MAX_PARAM_KEY)] = String(v).slice(0, MAX_PARAM_VALUE);
     }
   }
   return Object.keys(params).length > 0 ? params : undefined;
 }
 
+const MAX_TIMELINE_BYTES = 32 * 1024 * 1024;
+
 function sanitizeEvents(value: unknown[]): EvidenceEvent[] {
   const events: EvidenceEvent[] = [];
   const usedIds = new Set<string>();
-  value.forEach((raw, index) => {
+  // Per-field caps alone do not bound the total: 50k events x 64 params
+  // x 2k chars would make JSON.stringify throw / write a multi-GB
+  // sidecar. Stop accepting events once the approximate serialized
+  // size passes the same budget the .mockforge reader allows.
+  let approxBytes = 0;
+  value.slice(0, MAX_EVENTS).forEach((raw, index) => {
+    if (approxBytes > MAX_TIMELINE_BYTES) return;
     if (!raw || typeof raw !== 'object') return;
     const e = raw as Record<string, unknown>;
     if (typeof e.kind !== 'string' || !KINDS.has(e.kind)) return;
     if (typeof e.title !== 'string') return;
-    const atMs = typeof e.atMs === 'number' && Number.isFinite(e.atMs) ? Math.max(0, e.atMs) : 0;
+    const atMs = cappedDuration(e.atMs);
     let id = typeof e.id === 'string' && e.id ? e.id : `ev-${index + 1}`;
     if (usedIds.has(id)) id = `${id}-${index + 1}`;
     usedIds.add(id);
@@ -57,19 +94,29 @@ function sanitizeEvents(value: unknown[]): EvidenceEvent[] {
       id,
       kind: e.kind as EvidenceEvent['kind'],
       atMs,
-      title: e.title,
+      title: e.title.slice(0, MAX_TITLE),
     };
-    if (typeof e.subtitle === 'string') event.subtitle = e.subtitle;
-    if (typeof e.source === 'string') event.source = e.source;
-    if (typeof e.method === 'string') event.method = e.method;
-    if (typeof e.path === 'string') event.path = e.path;
-    if (typeof e.status === 'number' && Number.isFinite(e.status)) event.status = e.status;
-    if (typeof e.durationMs === 'number' && Number.isFinite(e.durationMs)) event.durationMs = e.durationMs;
+    const subtitle = capped(e.subtitle, MAX_SUBTITLE);
+    if (subtitle !== undefined) event.subtitle = subtitle;
+    const source = capped(e.source, MAX_TITLE);
+    if (source !== undefined) event.source = source;
+    const method = capped(e.method, 20);
+    if (method !== undefined) event.method = method;
+    const path = capped(e.path, MAX_SUBTITLE);
+    if (path !== undefined) event.path = path;
+    if (typeof e.status === 'number' && Number.isFinite(e.status)) {
+      event.status = Math.min(999, Math.max(0, Math.round(e.status)));
+    }
+    if (typeof e.durationMs === 'number' && Number.isFinite(e.durationMs)) {
+      event.durationMs = cappedDuration(e.durationMs);
+    }
     if (e.mocked === 'request' || e.mocked === 'response' || e.mocked === 'both' || e.mocked === null) {
       event.mocked = e.mocked;
     }
     const params = sanitizeParams(e.params);
     if (params) event.params = params;
+    approxBytes += JSON.stringify(event).length;
+    if (approxBytes > MAX_TIMELINE_BYTES) return;
     events.push(event);
   });
   return events;
@@ -127,12 +174,10 @@ export class EvidenceStorage {
           id,
           name: sanitizeEvidenceName(meta.name, id),
           createdAt,
-          durationMs: typeof meta.durationMs === 'number' && Number.isFinite(meta.durationMs)
-            ? Math.max(0, meta.durationMs)
-            : 0,
-          deviceId: typeof meta.deviceId === 'string' ? meta.deviceId : null,
+          durationMs: cappedDuration(meta.durationMs),
+          deviceId: capped(meta.deviceId, MAX_TITLE) ?? null,
           eventCount: events.length,
-          mimeType: typeof meta.mimeType === 'string' && meta.mimeType ? meta.mimeType : 'video/webm',
+          mimeType: canonicalEvidenceMime(meta.mimeType),
           videoFile: typeof meta.videoFile === 'string' && meta.videoFile
             ? basename(meta.videoFile)
             : 'video.webm',
@@ -152,6 +197,66 @@ export class EvidenceStorage {
     events: EvidenceEvent[];
     video: Buffer;
   }): EvidenceRecord {
+    return this.create(input);
+  }
+
+  /**
+   * Import an evidence unpacked from a `.mockforge` file. The file comes
+   * from someone else, so nothing in it is trusted: it lands under a
+   * fresh id and goes through the same name/event sanitization as a
+   * fresh recording. Only the original creation time is preserved.
+   */
+  importRecord(record: EvidenceRecord, video: Buffer): EvidenceRecord {
+    const meta = record?.meta;
+    // A future creation time would pin the import to the top of the
+    // library forever; clamp it to now.
+    const parsedCreatedAt = typeof meta?.createdAt === 'string' ? Date.parse(meta.createdAt) : NaN;
+    const createdAt = Number.isNaN(parsedCreatedAt)
+      ? undefined
+      : new Date(Math.min(parsedCreatedAt, Date.now())).toISOString();
+    // Importing the same file twice (double-click + import button, or
+    // re-importing your own export) should not pile up duplicates:
+    // same name + creation time + duration + event count + video size
+    // is the same evidence. A deleted original simply re-imports.
+    if (createdAt && Buffer.isBuffer(video)) {
+      const name = sanitizeEvidenceName(
+        typeof meta?.name === 'string' ? meta.name : '',
+        '',
+      );
+      const eventCount = sanitizeEvents(Array.isArray(record?.events) ? record.events : []).length;
+      for (const existing of this.list()) {
+        if (existing.name === name
+          && existing.createdAt === createdAt
+          && existing.durationMs === cappedDuration(meta?.durationMs)
+          && existing.eventCount === eventCount) {
+          const existingVideo = this.readVideo(existing.id);
+          if (existingVideo && existingVideo.length === video.length) {
+            const found = this.get(existing.id);
+            if (found) return found;
+          }
+        }
+      }
+    }
+    return this.create({
+      name: typeof meta?.name === 'string' ? meta.name : '',
+      durationMs: typeof meta?.durationMs === 'number' ? meta.durationMs : 0,
+      deviceId: typeof meta?.deviceId === 'string' ? meta.deviceId : null,
+      mimeType: typeof meta?.mimeType === 'string' ? meta.mimeType : 'video/webm',
+      events: Array.isArray(record?.events) ? record.events : [],
+      video,
+      createdAt,
+    });
+  }
+
+  private create(input: {
+    name: string;
+    durationMs: number;
+    deviceId: string | null;
+    mimeType: string;
+    events: EvidenceEvent[];
+    video: Buffer;
+    createdAt?: string;
+  }): EvidenceRecord {
     if (!input || !Buffer.isBuffer(input.video) || input.video.length === 0) {
       throw new Error('Evidence video is empty');
     }
@@ -159,16 +264,16 @@ export class EvidenceStorage {
       throw new Error('Evidence events must be an array');
     }
     const id = randomUUID();
-    const mimeType = typeof input.mimeType === 'string' && input.mimeType ? input.mimeType : 'video/webm';
-    const extension = mimeType.includes('mp4') ? 'mp4' : 'webm';
+    const mimeType = canonicalEvidenceMime(input.mimeType);
+    const extension = mimeType === 'video/mp4' ? 'mp4' : 'webm';
     const videoFile = `video.${extension}`;
     const events = sanitizeEvents(input.events);
     const meta: EvidenceMeta = {
       id,
       name: sanitizeEvidenceName(input.name, `evidence-${id.slice(0, 8)}`),
-      createdAt: new Date().toISOString(),
-      durationMs: Number.isFinite(input.durationMs) ? Math.max(0, input.durationMs) : 0,
-      deviceId: typeof input.deviceId === 'string' ? input.deviceId : null,
+      createdAt: input.createdAt ?? new Date().toISOString(),
+      durationMs: cappedDuration(input.durationMs),
+      deviceId: capped(input.deviceId, MAX_TITLE) ?? null,
       eventCount: events.length,
       mimeType,
       videoFile,
@@ -217,6 +322,27 @@ export class EvidenceStorage {
     if (!record) return null;
     const path = join(dir, basename(record.meta.videoFile));
     return existsSync(path) ? path : null;
+  }
+
+  /** True when a path points inside the library folder. Export uses
+   * this to refuse overwriting a stored evidence (video or sidecar)
+   * with an exported file, which would corrupt the library entry. */
+  containsPath(filePath: string): boolean {
+    const base = resolve(this.baseDir);
+    const target = resolve(filePath);
+    return target === base || target.startsWith(base + sep);
+  }
+
+  /** Raw video bytes for `.mockforge` packing, or null. */
+  readVideo(id: string): Buffer | null {
+    const path = this.videoPath(id);
+    if (!path) return null;
+    try {
+      const video = readFileSync(path);
+      return video.length > 0 ? video : null;
+    } catch {
+      return null;
+    }
   }
 }
 

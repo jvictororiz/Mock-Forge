@@ -83,7 +83,15 @@ export interface MockForgeAPI {
       video: ArrayBuffer;
     }) => Promise<EvidenceRecord>;
     delete: (id: string) => Promise<boolean>;
-    export: (id: string) => Promise<{ success: boolean; canceled?: boolean; path?: string; error?: string }>;
+    /** 'video' saves only the .webm/.mp4; 'mockforge' saves the
+     * single-file .mockforge bundle (video + timeline) MockForge reads. */
+    export: (id: string, format: 'video' | 'mockforge') => Promise<{ success: boolean; canceled?: boolean; path?: string; error?: string }>;
+    /** Pick a .mockforge file and import it into the library. */
+    import: () => Promise<{ success: boolean; canceled?: boolean; record?: EvidenceRecord; error?: string }>;
+    /** Copy the evidence video file to the clipboard for sharing. */
+    copyVideo: (id: string) => Promise<{ success: boolean; error?: string }>;
+    /** Fires when a .mockforge file opened via the OS was imported. */
+    onImported: (callback: (result: { success: boolean; name?: string; error?: string }) => void) => () => void;
   };
   mirror: {
     status: () => Promise<MirrorStatus>;
