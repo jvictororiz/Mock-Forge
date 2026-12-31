@@ -17,6 +17,7 @@ import { logAdbReverse } from './adbReverseLog';
 import { setupAdbReverse, removeAdbReverse, getAdbStatus, connectAdbDevice, setupReverseForDevice, listAdbDevices } from './services/adbReverse';
 import { scrcpyMirrorService, getMirrorStatus } from './services/scrcpyMirror';
 import { logcatService, openDeepLink } from './services/logcatService';
+import { adbPairingService } from './services/adbPairingService';
 import { copyMediaFileToClipboard } from './utils/mirrorCaptureClipboard';
 import { DEFAULT_PORT } from '../shared/constants';
 import { applyEnvironmentMutation } from '../shared/environmentMutations';
@@ -117,6 +118,15 @@ let activeAdbDevice: string | null = null;
 scrcpyMirrorService.onChunk((chunk) => {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('mirror:chunk', chunk);
+  }
+});
+
+adbPairingService.onStatus((status) => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('adb:pair-status', status);
+  }
+  if (status.state === 'connected') {
+    notifyServerStatusChanged();
   }
 });
 
@@ -798,6 +808,14 @@ ipcMain.handle('logcat:stop', async () => {
 
 ipcMain.handle('adb:open-deep-link', async (_e, deviceId: string, uri: string) => {
   return openDeepLink(deviceId, uri);
+});
+
+ipcMain.handle('adb:pair-start', async () => adbPairingService.start());
+
+ipcMain.handle('adb:pair-stop', async () => adbPairingService.stop());
+
+ipcMain.handle('adb:pair-manual', async (_e, hostPort: string, code: string) => {
+  return adbPairingService.pairManual(hostPort, code);
 });
 
 function ensureParentDirectory(filePath: string): void {

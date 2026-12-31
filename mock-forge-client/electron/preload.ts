@@ -63,6 +63,14 @@ const api: MockForgeAPI = {
     connectDevice: (deviceId) => ipcRenderer.invoke('adb:connect-device', deviceId),
     setup: () => ipcRenderer.invoke('adb:setup'),
     openDeepLink: (deviceId, uri) => ipcRenderer.invoke('adb:open-deep-link', deviceId, uri),
+    pairStart: () => ipcRenderer.invoke('adb:pair-start'),
+    pairStop: () => ipcRenderer.invoke('adb:pair-stop'),
+    pairManual: (hostPort, code) => ipcRenderer.invoke('adb:pair-manual', hostPort, code),
+    onPairStatus: (callback) => {
+      const handler = (_event: Electron.IpcRendererEvent, status: import('../shared/adbPairing').AdbPairingStatus) => callback(status);
+      ipcRenderer.on('adb:pair-status', handler);
+      return () => ipcRenderer.removeListener('adb:pair-status', handler);
+    },
   },
   mirror: {
     status: () => ipcRenderer.invoke('mirror:status'),

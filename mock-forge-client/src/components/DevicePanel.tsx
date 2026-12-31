@@ -5,6 +5,7 @@ import { useI18n } from '../hooks/useI18n';
 import { DeviceLabel } from './DeviceLabel';
 import { ConsumerList } from './ConsumerSelector';
 import { CollapsibleSection } from './CollapsibleSection';
+import { AdbPairingCard } from './AdbPairingCard';
 import type { AdbDevice } from '../types';
 
 function RichText({ text }: { text: string }) {
@@ -145,6 +146,7 @@ export function DevicePanel({ embedded = false }: { embedded?: boolean }) {
 
       <section style={styles.block}>
         <h4 style={styles.blockTitle}>{t.devices.adbTitle}</h4>
+        {serverStatus.adbAvailable ? <AdbPairingCard onConnected={() => void refresh()} /> : null}
         <CollapsibleSection title={t.devices.connectUsbTitle} defaultOpen={connected.length === 0 && others.length === 0}>
           <InstructionList steps={t.devices.connectUsbSteps(port)} />
         </CollapsibleSection>
