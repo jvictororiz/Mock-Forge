@@ -82,6 +82,7 @@ export class MirrorCanvasRecorder {
   private stream: MediaStream | null = null;
   private chunks: Blob[] = [];
   private mimeType: string | null = null;
+  private stopPromise: Promise<{ blob: Blob; mimeType: string }> | null = null;
 
   static isSupported(): boolean {
     return pickRecordingMimeType() !== null
@@ -102,6 +103,7 @@ export class MirrorCanvasRecorder {
 
     this.mimeType = mimeType;
     this.chunks = [];
+    this.stopPromise = null;
     this.stream = canvas.captureStream(30);
     this.recorder = new MediaRecorder(this.stream, {
       mimeType,
@@ -118,6 +120,10 @@ export class MirrorCanvasRecorder {
   }
 
   stop(): Promise<{ blob: Blob; mimeType: string }> {
+    // Idempotent: a second stop (double click, unmount salvage racing the
+    // stop button) must not overwrite onstop and leave the first promise
+    // pending forever.
+    if (this.stopPromise) return this.stopPromise;
     if (!this.recorder || !this.mimeType) {
       return Promise.reject(new Error('No recording in progress'));
     }
@@ -125,37 +131,49 @@ export class MirrorCanvasRecorder {
     const recorder = this.recorder;
     const mimeType = this.mimeType;
 
-    return new Promise((resolve, reject) => {
-      recorder.onstop = () => {
+    this.stopPromise = new Promise((resolve, reject) => {
+      const finish = () => {
         this.stream?.getTracks().forEach((track) => track.stop());
         this.stream = null;
         this.recorder = null;
         this.mimeType = null;
-
-        if (this.chunks.length === 0) {
+        const chunks = this.chunks;
+        this.chunks = [];
+        if (chunks.length === 0) {
           reject(new Error('Recording produced no data'));
           return;
         }
-
-        resolve({
-          blob: new Blob(this.chunks, { type: mimeType }),
-          mimeType,
-        });
-        this.chunks = [];
+        resolve({ blob: new Blob(chunks, { type: mimeType }), mimeType });
       };
-
+      recorder.onstop = finish;
       recorder.onerror = () => {
+        this.stream?.getTracks().forEach((track) => track.stop());
+        this.stream = null;
+        this.recorder = null;
+        this.mimeType = null;
+        this.chunks = [];
         reject(new Error('Recording failed'));
       };
-
-      if (recorder.state === 'recording') {
-        recorder.requestData();
+      try {
+        if (recorder.state === 'recording') {
+          recorder.requestData();
+          recorder.stop();
+        } else {
+          // Already inactive (e.g. stream ended): settle with what we have
+          // instead of throwing InvalidStateError from recorder.stop().
+          finish();
+        }
+      } catch {
+        finish();
       }
-      recorder.stop();
     });
+    return this.stopPromise;
   }
 
   dispose(): void {
+    // A stop already in flight owns the chunks; disposing here would
+    // discard the recording the stop is about to save.
+    if (this.stopPromise) return;
     if (this.recorder && this.recorder.state !== 'inactive') {
       this.recorder.stop();
     }

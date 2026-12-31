@@ -64,20 +64,26 @@ export const DEFAULT_EVIDENCE_CONFIG: EvidenceConfig = {
 };
 
 export function formatRelativeTime(ms: number): string {
-  const totalSeconds = Math.max(0, ms) / 1000;
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds - minutes * 60;
+  // Round to tenths first so 59.99s carries into the next minute instead
+  // of rendering as "00:60.0".
+  const totalTenths = Math.round(Math.max(0, Number.isFinite(ms) ? ms : 0) / 100);
+  const tenths = totalTenths % 10;
+  const totalSeconds = Math.floor(totalTenths / 10);
+  const seconds = totalSeconds % 60;
+  const minutes = Math.floor(totalSeconds / 60) % 60;
+  const hours = Math.floor(totalSeconds / 3600);
+  const ss = `${String(seconds).padStart(2, '0')}.${tenths}`;
   const mm = String(minutes).padStart(2, '0');
-  const ss = seconds.toFixed(1).padStart(4, '0');
-  return `${mm}:${ss}`;
+  return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
 /**
  * Burst pacing: events are recorded at their real occurrence time, but their
  * visual entry into the timeline respects a minimum interval so a burst
  * (e.g. several screen_view at once) does not flash past. When the queue
- * falls behind, the interval shrinks gradually so display lag never exceeds
- * maxLagMs. Returns the display time for each occurrence time, in order.
+ * falls behind, the interval shrinks gradually so display lag stays close
+ * to maxLagMs even for very large bursts (a 100-event burst fully drains
+ * in about 5s instead of 11s). Returns display times in order.
  */
 export function computeDisplayTimes(
   occurrenceMs: number[],
@@ -89,7 +95,7 @@ export function computeDisplayTimes(
   let previous = -Infinity;
   for (const at of occurrenceMs) {
     let next = Math.max(at, Math.min(previous + minInterval, at + maxLag));
-    if (next <= previous) next = previous + 80;
+    if (next <= previous) next = previous + 20;
     display.push(next);
     previous = next;
   }
@@ -113,7 +119,7 @@ export class EvidencePacingQueue {
       event.atMs,
       Math.min(this.lastScheduledMs + this.minIntervalMs, event.atMs + this.maxLagMs),
     );
-    if (displayAtMs <= this.lastScheduledMs) displayAtMs = this.lastScheduledMs + 80;
+    if (displayAtMs <= this.lastScheduledMs) displayAtMs = this.lastScheduledMs + 20;
     this.lastScheduledMs = displayAtMs;
     this.queue.push({ event, displayAtMs });
   }
@@ -127,13 +133,22 @@ export class EvidencePacingQueue {
     return ready;
   }
 
+  /** All queued events regardless of display time; used when recording
+   * stops so the video's final frame shows everything the JSON sidecar
+   * contains instead of silently dropping the paced tail. */
+  drainAll(): EvidenceEvent[] {
+    const all = this.queue.map((item) => item.event);
+    this.queue = [];
+    return all;
+  }
+
   get waiting(): number {
     return this.queue.length;
   }
 }
 
 export function eventMatchesFilter(event: EvidenceEvent, filter: string): boolean {
-  const needle = filter.trim().toLowerCase();
+  const needle = (typeof filter === 'string' ? filter : '').trim().toLowerCase();
   if (!needle) return true;
   const haystack = [
     event.title,
@@ -141,7 +156,7 @@ export function eventMatchesFilter(event: EvidenceEvent, filter: string): boolea
     event.source ?? '',
     event.method ?? '',
     event.path ?? '',
-    ...Object.entries(event.params ?? {}).flatMap(([k, v]) => [k, v]),
+    ...Object.entries(event.params ?? {}).flatMap(([k, v]) => [k, String(v)]),
   ].join(' ').toLowerCase();
   return haystack.includes(needle);
 }
@@ -156,7 +171,17 @@ export function eventEnabledByConfig(event: EvidenceEvent, config: EvidenceConfi
 
 /** Identity used to match events across two evidences. */
 export function evidenceEventKey(event: EvidenceEvent): string {
-  if (event.kind === 'endpoint') return `endpoint:${event.method ?? ''} ${event.path ?? event.title}`;
+  if (event.kind === 'endpoint') {
+    // Query strings carry ids/timestamps that differ between runs of the
+    // same flow; the route identity is method + path without query.
+    const path = (event.path ?? event.title).split('?')[0];
+    return `endpoint:${(event.method ?? '').toUpperCase()} ${path}`;
+  }
+  if (event.kind === 'error') {
+    // Same tag, different failures should not match each other.
+    const detail = (event.subtitle ?? '').split('\n')[0].slice(0, 80);
+    return `error:${event.title}:${detail}`;
+  }
   return `${event.kind}:${event.title}`;
 }
 

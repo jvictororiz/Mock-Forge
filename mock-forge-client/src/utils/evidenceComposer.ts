@@ -32,7 +32,7 @@ const METHOD_COLORS: Record<string, string> = {
 };
 
 function statusColor(status?: number): string {
-  if (!status) return MUTED;
+  if (status == null || status === 0) return '#ff6b64';
   if (status < 300) return '#3fb950';
   if (status < 400) return '#4da3ff';
   if (status < 500) return '#ffb86b';
@@ -79,12 +79,48 @@ function roundRect(
   ctx.closePath();
 }
 
-function eventHeight(event: EvidenceEvent): number {
+/** Params beyond this stay in the JSON sidecar/viewer; the video card
+ * would otherwise grow taller than the whole timeline area. */
+export const MAX_VIDEO_PARAMS = 16;
+
+/**
+ * Truncate to a pixel width with the ctx font already set. Binary search
+ * over code points: the previous char-by-char loop was O(n^2) in
+ * measureText and ran every animation frame, so one very long param
+ * value could stall the recording; slicing by UTF-16 units also split
+ * emoji surrogate pairs.
+ */
+export function truncateToWidth(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+): string {
+  const clean = String(text).replace(/\s+/g, ' ');
+  if (maxWidth <= 0) return '…';
+  if (ctx.measureText(clean).width <= maxWidth) return clean;
+  const chars = Array.from(clean.slice(0, 400));
+  let lo = 0;
+  let hi = chars.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (ctx.measureText(`${chars.slice(0, mid).join('')}…`).width <= maxWidth) lo = mid;
+    else hi = mid - 1;
+  }
+  return `${chars.slice(0, lo).join('')}…`;
+}
+
+export function evidenceEventHeight(event: EvidenceEvent): number {
   if (event.kind === 'analytics' && event.params && Object.keys(event.params).length > 0) {
-    const rows = Math.ceil(Object.keys(event.params).length / 2);
-    return 64 + rows * 46 + 18;
+    const shown = Math.min(Object.keys(event.params).length, MAX_VIDEO_PARAMS);
+    const rows = Math.ceil(shown / 2);
+    const overflowRow = Object.keys(event.params).length > MAX_VIDEO_PARAMS ? 40 : 0;
+    return 64 + rows * 46 + overflowRow + 18;
   }
   return event.kind === 'endpoint' ? 108 : event.subtitle ? 108 : 80;
+}
+
+function eventHeight(event: EvidenceEvent): number {
+  return evidenceEventHeight(event);
 }
 
 function drawEvent(
@@ -98,7 +134,7 @@ function drawEvent(
   pt: boolean,
 ): number {
   const height = eventHeight(event);
-  const color = KIND_COLORS[event.kind];
+  const color = KIND_COLORS[event.kind] ?? MUTED;
   // Timeline geometry: timestamp | rail+node | card.
   const railX = x + 138;
   const cardX = x + 178;
@@ -107,7 +143,7 @@ function drawEvent(
   ctx.globalAlpha = alpha;
 
   // Card with kind tint + colored left border; latest pops more.
-  ctx.fillStyle = highlighted ? '#262d38' : KIND_TINTS[event.kind];
+  ctx.fillStyle = highlighted ? '#262d38' : (KIND_TINTS[event.kind] ?? 'rgba(139,148,158,0.10)');
   roundRect(ctx, cardX, y - 12, cardWidth, height, 16);
   ctx.fill();
   if (highlighted) {
@@ -165,10 +201,12 @@ function drawEvent(
     }
     ctx.fillStyle = TEXT;
     ctx.font = 'bold 33px monospace';
-    const shownPath = path.length > 34 ? `${path.slice(0, 33)}…` : path;
+    // Reserve room for the status so a long path cannot push it off-card.
+    const statusReserve = event.status != null ? 150 : 0;
+    const shownPath = truncateToWidth(ctx, path, cardX + cardWidth - 24 - cursor - statusReserve);
     ctx.fillText(shownPath, cursor, y + 34);
     cursor += ctx.measureText(shownPath).width + 18;
-    if (event.status) {
+    if (event.status != null) {
       ctx.fillStyle = statusColor(event.status);
       ctx.font = 'bold 33px monospace';
       ctx.fillText(`→ ${event.status}`, cursor, y + 34);
@@ -195,16 +233,19 @@ function drawEvent(
     const titleX = iconX + 56;
     ctx.fillStyle = TEXT;
     ctx.font = 'bold 34px sans-serif';
-    const title = event.title.length > 40 ? `${event.title.slice(0, 39)}…` : event.title;
+    const sourceReserve = event.source ? 190 : 0;
+    const title = truncateToWidth(ctx, event.title, cardX + cardWidth - 24 - titleX - sourceReserve);
     ctx.fillText(title, titleX, y + 34);
     if (event.source) {
       const titleWidth = ctx.measureText(title).width;
       ctx.fillStyle = color;
       ctx.font = 'bold 24px sans-serif';
-      ctx.fillText(event.source, titleX + titleWidth + 16, y + 34);
+      const source = truncateToWidth(ctx, event.source, cardX + cardWidth - 24 - (titleX + titleWidth + 16));
+      ctx.fillText(source, titleX + titleWidth + 16, y + 34);
     }
     if (event.params && Object.keys(event.params).length > 0) {
-      const entries = Object.entries(event.params);
+      const allEntries = Object.entries(event.params);
+      const entries = allEntries.slice(0, MAX_VIDEO_PARAMS);
       const colWidth = (cardWidth - 56) / 2;
       entries.forEach(([key, value], index) => {
         const cx = textX + (index % 2) * colWidth;
@@ -214,36 +255,37 @@ function drawEvent(
         roundRect(ctx, cx - 14, cy - 6, colWidth - 40, 42, 12);
         ctx.stroke();
         ctx.font = 'bold 25px monospace';
-        const maxValueWidth = colWidth - 90;
-        let shownValue = value;
-        while (shownValue.length > 1 && ctx.measureText(shownValue).width > maxValueWidth) {
-          shownValue = `${shownValue.slice(0, -2)}…`;
-        }
+        const shownValue = truncateToWidth(ctx, String(value), colWidth - 90);
         const valueWidth = ctx.measureText(shownValue).width;
         ctx.font = '25px monospace';
         ctx.fillStyle = '#aeb9c6';
-        let shownKey = key;
-        const maxKeyWidth = colWidth - 74 - valueWidth - 24;
-        while (shownKey.length > 1 && ctx.measureText(shownKey).width > maxKeyWidth) {
-          shownKey = `${shownKey.slice(0, -2)}…`;
-        }
+        const shownKey = truncateToWidth(ctx, key, colWidth - 74 - valueWidth - 24);
         ctx.fillText(shownKey, cx, cy + 24);
         ctx.font = 'bold 25px monospace';
         ctx.fillStyle = '#ffffff';
         ctx.fillText(shownValue, cx + colWidth - 74 - valueWidth, cy + 24);
       });
+      if (allEntries.length > MAX_VIDEO_PARAMS) {
+        const rows = Math.ceil(entries.length / 2);
+        ctx.fillStyle = '#aeb9c6';
+        ctx.font = '24px sans-serif';
+        const extra = allEntries.length - MAX_VIDEO_PARAMS;
+        ctx.fillText(
+          pt ? `+${extra} parâmetros no JSON da evidência` : `+${extra} params in the evidence JSON`,
+          textX,
+          y + 56 + rows * 46 + 24,
+        );
+      }
     }
   } else {
     ctx.fillStyle = TEXT;
     ctx.font = 'bold 34px sans-serif';
-    const title = event.title.length > 44 ? `${event.title.slice(0, 43)}…` : event.title;
+    const title = truncateToWidth(ctx, event.title, cardX + cardWidth - 24 - (textX + badgeWidth + 18));
     ctx.fillText(title, textX + badgeWidth + 18, y + 34);
     if (event.subtitle) {
       ctx.fillStyle = '#c9d4e0';
       ctx.font = '25px sans-serif';
-      const subtitle = event.subtitle.length > 72
-        ? `${event.subtitle.slice(0, 71)}…`
-        : event.subtitle;
+      const subtitle = truncateToWidth(ctx, event.subtitle, cardWidth - 56);
       ctx.fillText(subtitle, textX, y + 78);
     }
   }
@@ -288,7 +330,8 @@ export function drawEvidenceFrame(
   ctx.fillStyle = '#000000';
   ctx.fillRect(dx, dy, dw, dh);
   if (deviceCanvas.width > 0 && deviceCanvas.height > 0) {
-    const scale = Math.max(dw / deviceCanvas.width, dh / deviceCanvas.height);
+    // Fit, never crop: a landscape/rotated device must stay fully visible.
+    const scale = Math.min(dw / deviceCanvas.width, dh / deviceCanvas.height);
     const w = deviceCanvas.width * scale;
     const h = deviceCanvas.height * scale;
     ctx.drawImage(deviceCanvas, dx + (dw - w) / 2, dy + (dh - h) / 2, w, h);
@@ -325,7 +368,7 @@ export function drawEvidenceFrame(
   // Timeline: latest events anchored to the bottom, older fading upward.
   const timelineWidth = EVIDENCE_WIDTH - 70 - tx;
   const bottom = EVIDENCE_HEIGHT - 110;
-  const allEvents = state.visibleEvents;
+  const allEvents = state.visibleEvents.slice(-40);
   const allHeights = allEvents.map((e) => eventHeight(e) + 22);
   // Keep only the latest events that fit; they anchor to the bottom.
   let startIndex = allEvents.length;

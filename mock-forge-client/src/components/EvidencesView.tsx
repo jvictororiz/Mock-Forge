@@ -26,7 +26,7 @@ const METHOD_COLORS: Record<string, string> = {
 };
 
 function statusColor(status?: number): string {
-  if (!status) return 'inherit';
+  if (status == null || status === 0) return '#ff6b64';
   if (status < 300) return '#3fb950';
   if (status < 400) return '#4da3ff';
   if (status < 500) return '#ffb86b';
@@ -50,7 +50,7 @@ function TimelineList({ events, unmatched, onlyHereLabel }: {
     <div style={styles.timeline}>
       {events.map((event) => {
         const isUnmatched = unmatched?.has(event.id);
-        const color = KIND_COLORS[event.kind];
+        const color = KIND_COLORS[event.kind] ?? '#8b949e';
         return (
           <div key={event.id} style={styles.eventRow}>
             <span style={styles.eventTime}>{formatRelativeTime(event.atMs)}</span>
@@ -59,7 +59,7 @@ function TimelineList({ events, unmatched, onlyHereLabel }: {
             </span>
             <div style={{
               ...styles.eventBody,
-              background: KIND_TINTS[event.kind],
+              background: KIND_TINTS[event.kind] ?? 'rgba(139,148,158,0.10)',
               borderLeft: `4px solid ${color}`,
               ...(isUnmatched ? styles.eventUnmatched : {}),
             }}>
@@ -71,7 +71,7 @@ function TimelineList({ events, unmatched, onlyHereLabel }: {
                       {event.method.toUpperCase()}
                     </span>
                     <span style={styles.eventPath}>{event.path ?? event.title}</span>
-                    {event.status ? (
+                    {event.status != null ? (
                       <span style={{ ...styles.eventStatus, color: statusColor(event.status) }}>→ {event.status}</span>
                     ) : null}
                   </>
@@ -87,7 +87,7 @@ function TimelineList({ events, unmatched, onlyHereLabel }: {
                   {Object.entries(event.params).map(([key, value]) => (
                     <span key={key} style={styles.chip}>
                       <span style={styles.chipKey}>{key}</span>
-                      <span style={styles.chipValue}>{value}</span>
+                      <span style={styles.chipValue}>{String(value)}</span>
                     </span>
                   ))}
                 </div>
@@ -151,10 +151,17 @@ export function EvidencesView() {
 
   const openCompare = async () => {
     if (compareIds.length !== 2) return;
-    const records = await Promise.all(compareIds.map((id) => window.mockforge.evidences.get(id)));
-    if (records[0] && records[1]) {
-      setCompareRecords(records as EvidenceRecord[]);
-      setSelected(null);
+    try {
+      const records = await Promise.all(compareIds.map((id) => window.mockforge.evidences.get(id)));
+      if (records[0] && records[1]) {
+        setCompareRecords(records as EvidenceRecord[]);
+        setSelected(null);
+      } else {
+        showToast(t.evidences.notFound, 'error');
+        void refresh();
+      }
+    } catch {
+      showToast(t.evidences.notFound, 'error');
     }
   };
 
@@ -174,15 +181,37 @@ export function EvidencesView() {
 
   const handleDelete = async (id: string) => {
     if (!confirm(t.evidences.deleteConfirm)) return;
-    await window.mockforge.evidences.delete(id);
+    try {
+      await window.mockforge.evidences.delete(id);
+    } catch {
+      showToast(t.evidences.notFound, 'error');
+    }
     if (selected?.meta.id === id) setSelected(null);
+    setCompareRecords((prev) => (prev?.some((r) => r.meta.id === id) ? null : prev));
     setCompareIds((prev) => prev.filter((x) => x !== id));
     void refresh();
   };
 
   const handleExport = async (id: string) => {
-    const result = await window.mockforge.evidences.export(id);
-    if (!result.success && !result.canceled && result.error) showToast(result.error, 'error');
+    try {
+      const result = await window.mockforge.evidences.export(id);
+      if (!result.success && !result.canceled && result.error) showToast(result.error, 'error');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : t.evidences.notFound, 'error');
+    }
+  };
+
+  const openSelected = async (id: string) => {
+    try {
+      const record = await window.mockforge.evidences.get(id);
+      if (record) setSelected(record);
+      else {
+        showToast(t.evidences.notFound, 'error');
+        void refresh();
+      }
+    } catch {
+      showToast(t.evidences.notFound, 'error');
+    }
   };
 
   if (compareRecords && comparison) {
@@ -264,7 +293,7 @@ export function EvidencesView() {
                   <button
                     type="button"
                     style={styles.secondaryBtn}
-                    onClick={() => void window.mockforge.evidences.get(meta.id).then(setSelected)}
+                    onClick={() => void openSelected(meta.id)}
                   >
                     ▶
                   </button>

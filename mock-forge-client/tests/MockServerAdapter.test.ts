@@ -174,6 +174,27 @@ describe('routeToExpectation', () => {
       matchType: 'ONLY_MATCHING_FIELDS',
     });
   });
+
+  it('expands dotted body-field keys into nested JSON and merges rules', () => {
+    const route: Route = {
+      id: 'declined', name: 'Payments', method: 'POST', path: '/payments', action: 'mock',
+      responses: [{
+        id: 'r1', name: 'Card declined', statusCode: 402, headers: {}, body: '{}',
+        rules: [
+          { type: 'body_field_equals', key: 'card.number', value: '4000000000000002' },
+          { type: 'body_field_equals', key: 'card.brand', value: 'visa' },
+          { type: 'body_field_equals', key: 'amount', value: '149.9' },
+        ],
+      }],
+      defaultResponseId: 'r1',
+    };
+    const exp = routeToExpectation(route);
+    expect(exp.httpRequest?.body).toEqual({
+      type: 'JSON',
+      json: { card: { number: '4000000000000002', brand: 'visa' }, amount: '149.9' },
+      matchType: 'ONLY_MATCHING_FIELDS',
+    });
+  });
 });
 
 describe('expectationToRoute', () => {
@@ -745,5 +766,34 @@ describe('createRouteFromCapturedRequest', () => {
       },
       ...buildExpectedRequestMockResponseModifier(env.routes[0].requestOverrides?.[0]),
     });
+  });
+});
+
+
+describe('routeToExpectations response variants', () => {
+  it('registers rule variants above the default response', () => {
+    const route: Route = {
+      id: 'payments', name: 'Payments', method: 'POST', path: '/payments', action: 'mock',
+      responses: [
+        { id: 'approved', name: 'Approved', statusCode: 201, headers: {}, body: '{}' },
+        {
+          id: 'declined', name: 'Card declined', statusCode: 402, headers: {}, body: '{}',
+          rules: [{ type: 'body_field_equals', key: 'card.number', value: '4000000000000002' }],
+        },
+        { id: 'unused', name: 'Unused', statusCode: 500, headers: {}, body: '{}' },
+      ],
+      defaultResponseId: 'approved',
+    };
+    const expectations = routeToExpectations(route);
+    expect(expectations).toHaveLength(2);
+    const declined = expectations.find((e) => e.id.endsWith('-declined'));
+    const approved = expectations.find((e) => e.id === 'payments-response');
+    expect(declined?.priority).toBeGreaterThan(approved?.priority ?? 0);
+    expect(declined?.httpRequest?.body).toEqual({
+      type: 'JSON',
+      json: { card: { number: '4000000000000002' } },
+      matchType: 'ONLY_MATCHING_FIELDS',
+    });
+    expect((declined?.httpResponse as { statusCode?: number })?.statusCode).toBe(402);
   });
 });

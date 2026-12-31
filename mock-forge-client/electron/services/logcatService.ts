@@ -45,16 +45,19 @@ class LogcatService {
     this.deviceId = deviceId;
     this.buffer = '';
 
-    this.proc.stdout?.setEncoding('utf8');
-    this.proc.stdout?.on('data', (chunk: string) => this.consume(chunk));
-    this.proc.on('exit', () => {
-      this.proc = null;
-      this.deviceId = null;
-    });
-    this.proc.on('error', () => {
-      this.proc = null;
-      this.deviceId = null;
-    });
+    const proc = this.proc;
+    proc.stdout?.setEncoding('utf8');
+    proc.stdout?.on('data', (chunk: string) => this.consume(chunk));
+    // Identity check: a stale exit/error from a replaced process must not
+    // clear the reference to its successor.
+    const clearIfCurrent = () => {
+      if (this.proc === proc) {
+        this.proc = null;
+        this.deviceId = null;
+      }
+    };
+    proc.on('exit', clearIfCurrent);
+    proc.on('error', clearIfCurrent);
 
     return { success: true };
   }
@@ -68,6 +71,9 @@ class LogcatService {
   }
 
   private stopProcess(): { success: boolean } {
+    // Deliver the last partial batch instead of dropping up to 120ms of
+    // entries (analytics/errors right before a recording stops).
+    this.flush();
     if (this.flushTimer) {
       clearTimeout(this.flushTimer);
       this.flushTimer = null;
@@ -84,6 +90,10 @@ class LogcatService {
 
   private consume(chunk: string): void {
     this.buffer += chunk;
+    // A device spewing one endless line must not grow memory unbounded.
+    if (this.buffer.length > 1_000_000 && !this.buffer.includes('\n')) {
+      this.buffer = this.buffer.slice(-100_000);
+    }
     const lines = this.buffer.split('\n');
     this.buffer = lines.pop() ?? '';
     for (const line of lines) {

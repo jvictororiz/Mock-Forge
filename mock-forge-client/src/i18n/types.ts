@@ -234,6 +234,7 @@ export type Translation = {
     compare: string;
     compareHint: string;
     onlyHere: string;
+    notFound: string;
     badgeAnalytics: string;
     badgeEndpoint: string;
     badgeError: string;

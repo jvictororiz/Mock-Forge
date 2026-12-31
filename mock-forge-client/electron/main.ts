@@ -596,10 +596,14 @@ protocol.registerSchemesAsPrivileged([
 
 app.whenReady().then(() => {
   protocol.handle('mockforge-evidence', (request) => {
-    const id = new URL(request.url).hostname;
-    const videoPath = evidenceStorage.videoPath(id);
-    if (!videoPath) return new Response('Not found', { status: 404 });
-    return net.fetch(pathToFileURL(videoPath).toString());
+    try {
+      const id = new URL(request.url).hostname;
+      const videoPath = evidenceStorage.videoPath(id);
+      if (!videoPath) return new Response('Not found', { status: 404 });
+      return net.fetch(pathToFileURL(videoPath).toString());
+    } catch {
+      return new Response('Not found', { status: 404 });
+    }
   });
   applyAppIcon();
   setupApplicationMenu();
@@ -867,11 +871,13 @@ ipcMain.handle('evidences:export', async (_e, id: string) => {
   try {
     ensureParentDirectory(result.filePath);
     copyFileSync(videoPath, result.filePath);
-    writeFileSync(
-      result.filePath.replace(new RegExp(`\\.${extension}$`), '.timeline.json'),
-      JSON.stringify(record, null, 2),
-      'utf8',
-    );
+    // If the chosen path has no matching extension, appending is the only
+    // safe derivation: a no-op replace would overwrite the video just
+    // copied with the timeline JSON.
+    const timelinePath = result.filePath.toLowerCase().endsWith(`.${extension}`)
+      ? `${result.filePath.slice(0, -(extension.length + 1))}.timeline.json`
+      : `${result.filePath}.timeline.json`;
+    writeFileSync(timelinePath, JSON.stringify(record, null, 2), 'utf8');
     return { success: true, path: result.filePath };
   } catch (error) {
     return { success: false, error: error instanceof Error ? error.message : 'Export failed' };

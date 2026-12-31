@@ -36,7 +36,7 @@ describe('computeDisplayTimes', () => {
     // First events paced at 600ms, then acceleration keeps lag near 3s.
     expect(display[0]).toBe(0);
     expect(display[5]).toBe(3000);
-    expect(display[19]).toBeLessThanOrEqual(3000 + 14 * 80);
+    expect(display[19]).toBeLessThanOrEqual(3000 + 14 * 20);
     for (let i = 1; i < display.length; i += 1) {
       expect(display[i]).toBeGreaterThan(display[i - 1]);
     }
@@ -87,6 +87,60 @@ describe('compareEvidenceTimelines', () => {
     const b: EvidenceEvent[] = [{ id: 'b1', kind: 'endpoint', atMs: 0, title: 'GET /users → 200', method: 'GET', path: '/users' }];
     const result = compareEvidenceTimelines(a, b);
     expect(result.unmatchedA.size).toBe(0);
+    expect(result.unmatchedB.size).toBe(0);
+  });
+});
+
+describe('formatRelativeTime edge cases', () => {
+  it('carries rounded tenths into the next minute', () => {
+    expect(formatRelativeTime(59_999)).toBe('01:00.0');
+    expect(formatRelativeTime(59_949)).toBe('00:59.9');
+  });
+  it('formats hours and survives NaN/negative', () => {
+    expect(formatRelativeTime(3_723_400)).toBe('1:02:03.4');
+    expect(formatRelativeTime(Number.NaN)).toBe('00:00.0');
+    expect(formatRelativeTime(-500)).toBe('00:00.0');
+  });
+});
+
+describe('pacing huge burst', () => {
+  it('drains 100 simultaneous events in about 5s, monotonic', () => {
+    const display = computeDisplayTimes(Array.from({ length: 100 }, () => 0));
+    expect(display[99]).toBeLessThanOrEqual(5000);
+    for (let i = 1; i < display.length; i += 1) {
+      expect(display[i]).toBeGreaterThan(display[i - 1]);
+    }
+  });
+  it('drainAll flushes the paced tail on stop', () => {
+    const queue = new EvidencePacingQueue();
+    queue.push(ev('a', 0));
+    queue.push(ev('b', 0));
+    queue.push(ev('c', 0));
+    expect(queue.drain(0).map((e) => e.id)).toEqual(['a']);
+    expect(queue.drainAll().map((e) => e.id)).toEqual(['b', 'c']);
+    expect(queue.waiting).toBe(0);
+  });
+});
+
+describe('compare matching refinements', () => {
+  it('matches endpoints ignoring query string and method case', () => {
+    const a: EvidenceEvent[] = [{ id: 'a1', kind: 'endpoint', atMs: 0, title: 'GET /search', method: 'GET', path: '/search?q=one&ts=1' }];
+    const b: EvidenceEvent[] = [{ id: 'b1', kind: 'endpoint', atMs: 0, title: 'GET /search', method: 'get', path: '/search?q=two&ts=2' }];
+    const result = compareEvidenceTimelines(a, b);
+    expect(result.unmatchedA.size).toBe(0);
+    expect(result.unmatchedB.size).toBe(0);
+  });
+  it('does not match different errors sharing a tag', () => {
+    const a: EvidenceEvent[] = [{ id: 'a1', kind: 'error', atMs: 0, title: 'AndroidRuntime', subtitle: 'FATAL: null pointer' }];
+    const b: EvidenceEvent[] = [{ id: 'b1', kind: 'error', atMs: 0, title: 'AndroidRuntime', subtitle: 'FATAL: out of memory' }];
+    const result = compareEvidenceTimelines(a, b);
+    expect(result.unmatchedA).toEqual(new Set(['a1']));
+    expect(result.unmatchedB).toEqual(new Set(['b1']));
+  });
+  it('handles empty and one-sided timelines', () => {
+    expect(compareEvidenceTimelines([], []).unmatchedA.size).toBe(0);
+    const result = compareEvidenceTimelines([ev('a1', 0)], []);
+    expect(result.unmatchedA).toEqual(new Set(['a1']));
     expect(result.unmatchedB.size).toBe(0);
   });
 });

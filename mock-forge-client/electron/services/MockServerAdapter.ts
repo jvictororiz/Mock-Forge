@@ -73,13 +73,29 @@ function buildHttpRequest(route: Route, matchRules?: MatchRule[]): Record<string
             [rule.key]: [rule.value],
           };
           break;
-        case 'body_field_equals':
+        case 'body_field_equals': {
+          // Keys are dotted paths ("card.number") and must become nested
+          // objects; a literal "card.number" key never matches a real
+          // nested JSON body. Merge so several body rules coexist.
+          const existing = (httpRequest.body as { json?: Record<string, unknown> } | undefined)?.json ?? {};
+          const json: Record<string, unknown> = { ...existing };
+          const parts = rule.key.split('.').filter(Boolean);
+          let cursor: Record<string, unknown> = json;
+          for (const part of parts.slice(0, -1)) {
+            const next = cursor[part];
+            cursor[part] = next && typeof next === 'object' && !Array.isArray(next)
+              ? { ...(next as Record<string, unknown>) }
+              : {};
+            cursor = cursor[part] as Record<string, unknown>;
+          }
+          if (parts.length > 0) cursor[parts[parts.length - 1]] = rule.value;
           httpRequest.body = {
             type: 'JSON',
-            json: { [rule.key]: rule.value },
+            json,
             matchType: 'ONLY_MATCHING_FIELDS',
           };
           break;
+        }
         case 'query_param_equals':
           httpRequest.queryStringParameters = {
             ...(httpRequest.queryStringParameters as Record<string, unknown> || {}),
@@ -347,14 +363,24 @@ export function routeToExpectations(
     || endpointHasActiveResponseMock(routes, normalized.method, normalized.path, normalized.id);
 
   if (hasResponseMock) {
-    const responseAction = buildResponseAction(activeResponse);
-    expectations.push({
-      id: `${normalized.id}-response`,
-      priority,
-      httpRequest: buildHttpRequest(normalized, activeResponse.rules),
-      ...responseAction,
-      times: { unlimited: true },
-    });
+    // Register the active variant plus every other variant that carries
+    // match rules: a rule variant (e.g. "card declined when
+    // card.number=4000…0002") must be able to win on its own, otherwise
+    // its rules are dead configuration. Rule variants get higher
+    // priority so MockServer tries them before the default response.
+    const variants = (normalized.responses ?? []).filter(
+      (response) => response.id === activeResponse.id || (response.rules?.length ?? 0) > 0,
+    );
+    for (const variant of variants) {
+      const isActive = variant.id === activeResponse.id;
+      expectations.push({
+        id: isActive ? `${normalized.id}-response` : `${normalized.id}-response-${variant.id}`,
+        priority: priority + (variant.rules?.length ? 10 : 0),
+        httpRequest: buildHttpRequest(normalized, variant.rules),
+        ...buildResponseAction(variant),
+        times: { unlimited: true },
+      });
+    }
   }
 
   // Request overrides are applied in the TCP proxy. Only register a forward

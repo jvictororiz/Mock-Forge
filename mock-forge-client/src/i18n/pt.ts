@@ -237,6 +237,7 @@ export const pt: Translation = {
     compare: 'Comparar',
     compareHint: 'Selecione duas evidências para comparar lado a lado.',
     onlyHere: 'só aqui',
+    notFound: 'Evidência não encontrada (pode ter sido excluída ou estar corrompida).',
     badgeAnalytics: 'ANALYTICS',
     badgeEndpoint: 'ENDPOINT',
     badgeError: 'ERRO',
