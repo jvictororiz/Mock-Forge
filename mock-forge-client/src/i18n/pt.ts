@@ -87,6 +87,7 @@ export const pt: Translation = {
     updateMethodWindows: 'O MockForge vai fechar. O Windows mostra o progresso da instalação e reabre o app.',
     updateMethodBrew: 'O MockForge vai fechar. O macOS mostra o progresso enquanto a atualização instala e reabre o app.',
     updateMethodDmg: 'A imagem de disco vai abrir. Arraste o MockForge para Aplicativos para substituir esta cópia. O Gatekeeper pode pedir para abrir mesmo assim.',
+    updateMethodZip: 'O MockForge vai baixar a atualização, fechar, se substituir e reabrir sozinho.',
     updateDevHint: 'Build de desenvolvimento: a página da release no GitHub será aberta em vez de instalar.',
     updateNoPackage: 'Nenhum pacote encontrado para este sistema. Abra a release no GitHub para baixar manualmente.',
     updateFailed: (error) => `Falha ao atualizar: ${error}`,
