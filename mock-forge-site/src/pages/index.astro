@@ -3,6 +3,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 import SiteNav from '../components/SiteNav.astro';
 import Hero from '../components/Hero.astro';
 import Product from '../components/Product.astro';
+import Demo from '../components/Demo.astro';
 import TwoWayMock from '../components/TwoWayMock.astro';
 import Screenshots from '../components/Screenshots.astro';
 import Features from '../components/Features.astro';
@@ -17,6 +18,7 @@ import { messages as t } from '../i18n/messages';
   <SiteNav t={t} />
   <main>
     <Hero t={t} downloadHref="#download" />
+    <Demo t={t} />
     <Product t={t} />
     <TwoWayMock t={t} />
     <Screenshots t={t} />

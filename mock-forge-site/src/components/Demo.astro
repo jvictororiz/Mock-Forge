@@ -1,0 +1,44 @@
+---
+import type { Messages } from '../i18n/messages';
+
+type Props = {
+  t: Messages;
+};
+
+const { t } = Astro.props;
+---
+
+<section class="demo">
+  <div class="container">
+    <figure class="demo-figure reveal">
+      <img src="/demo.gif" alt={t.demo.alt} width="960" height="600" loading="lazy" />
+      <figcaption>{t.demo.caption}</figcaption>
+    </figure>
+  </div>
+</section>
+
+<style>
+  .demo {
+    padding: 0 0 clamp(2.5rem, 6vw, 4rem);
+  }
+
+  .demo-figure {
+    margin: 0;
+  }
+
+  .demo-figure img {
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+    border-radius: 14px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    display: block;
+  }
+
+  .demo-figure figcaption {
+    margin-top: 0.75rem;
+    font-size: 0.85rem;
+    color: var(--text-muted);
+    text-align: center;
+  }
+</style>
