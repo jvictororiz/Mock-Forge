@@ -239,6 +239,9 @@ export function readStoredZip(input: Uint8Array): ZipEntry[] {
   if (eocd < 0) {
     throw new MockforgeFileError('not-a-mockforge-file', 'Not a MockForge evidence file (no zip directory)');
   }
+  if (u16(eocd + 4) !== 0 || u16(eocd + 6) !== 0 || u16(eocd + 8) !== u16(eocd + 10)) {
+    throw corrupt('Multi-disk .mockforge files are not supported');
+  }
   const entryCount = u16(eocd + 10);
   const centralSize = u32(eocd + 12);
   const centralOffset = u32(eocd + 16);
@@ -252,6 +255,11 @@ export function readStoredZip(input: Uint8Array): ZipEntry[] {
   const decoder = new TextDecoder('utf-8', { fatal: true });
   const entries: ZipEntry[] = [];
   const seen = new Set<string>();
+  // Data ranges must not overlap: without this, many entries can alias
+  // one large region and each slice() copies it, so a small crafted
+  // file expands to entries x file-size in memory before the
+  // unexpected-entry check in unpack ever runs.
+  const dataRanges: { start: number; end: number }[] = [];
   let at = centralOffset;
   for (let i = 0; i < entryCount; i += 1) {
     if (at + 46 > eocd || u32(at) !== CENTRAL_HEADER_SIG) {
@@ -297,6 +305,10 @@ export function readStoredZip(input: Uint8Array): ZipEntry[] {
     if (dataEnd > centralOffset) {
       throw corrupt(`Truncated .mockforge file (entry ${name} overruns the file)`);
     }
+    if (dataRanges.some((range) => dataStart < range.end && range.start < dataEnd)) {
+      throw corrupt(`Corrupt .mockforge file (overlapping entries at ${name})`);
+    }
+    dataRanges.push({ start: localOffset, end: dataEnd });
     let localName: string;
     try {
       localName = decoder.decode(input.subarray(localOffset + 30, localOffset + 30 + localNameLength));
@@ -304,7 +316,9 @@ export function readStoredZip(input: Uint8Array): ZipEntry[] {
       throw corrupt('Corrupt .mockforge file (entry name is not valid UTF-8)');
     }
     if (localName !== name || u16(localOffset + 8) !== 0
-      || u32(localOffset + 14) !== crc || u32(localOffset + 22) !== size) {
+      || (u16(localOffset + 6) & 0x0009) !== 0
+      || u32(localOffset + 14) !== crc
+      || u32(localOffset + 18) !== size || u32(localOffset + 22) !== size) {
       throw corrupt(`Corrupt .mockforge file (header mismatch for ${name})`);
     }
     const data = input.slice(dataStart, dataEnd);
@@ -334,6 +348,11 @@ export function packMockforgeEvidence(
   if (!video || video.length === 0) {
     throw new MockforgeFileError('corrupt', 'Evidence video is empty');
   }
+  if (video.length > MOCKFORGE_MAX_FILE_BYTES) {
+    // Also keeps every offset/size inside uint32: this writer has no
+    // ZIP64, so a >4 GiB entry would silently wrap its size fields.
+    throw new MockforgeFileError('too-large', 'Evidence video is too large to save as .mockforge');
+  }
   const now = options.now ?? new Date();
   const videoEntry = videoEntryName(record.meta.mimeType);
   const manifest: MockforgeEvidenceManifest = {
@@ -352,9 +371,15 @@ export function packMockforgeEvidence(
     files: { evidence: 'evidence.json', video: videoEntry },
   };
   const encoder = new TextEncoder();
+  // The file is meant to be shared: the recorder's device id (often a
+  // hardware serial / Wi-Fi ADB address) does not travel with it.
+  const sharedRecord: EvidenceRecord = {
+    ...record,
+    meta: { ...record.meta, deviceId: null },
+  };
   return createStoredZip([
     { name: 'manifest.json', data: encoder.encode(JSON.stringify(manifest, null, 2)) },
-    { name: 'evidence.json', data: encoder.encode(JSON.stringify(record, null, 2)) },
+    { name: 'evidence.json', data: encoder.encode(JSON.stringify(sharedRecord, null, 2)) },
     { name: videoEntry, data: video },
   ], now);
 }
@@ -408,6 +433,17 @@ export function unpackMockforgeEvidence(input: Uint8Array): UnpackedMockforgeEvi
   const videoEntry = byName.get(videoName);
   if (!videoEntry || videoEntry.data.length === 0) {
     throw new MockforgeFileError('missing-entry', `Corrupt .mockforge file (missing ${videoName})`);
+  }
+  // The video entry must actually be the container its name claims;
+  // otherwise a crafted file imports fine and only fails in the player.
+  const videoBytes = videoEntry.data;
+  const isWebm = videoBytes.length >= 4
+    && videoBytes[0] === 0x1a && videoBytes[1] === 0x45
+    && videoBytes[2] === 0xdf && videoBytes[3] === 0xa3;
+  const isMp4 = videoBytes.length >= 8
+    && String.fromCharCode(...videoBytes.subarray(4, 8)) === 'ftyp';
+  if ((videoName === 'video.webm' && !isWebm) || (videoName === 'video.mp4' && !isMp4)) {
+    throw corrupt(`Corrupt .mockforge file (${videoName} is not a ${videoName.endsWith('mp4') ? 'MP4' : 'WebM'} video)`);
   }
   const record = parseJsonEntry(evidenceEntry, 'evidence.json') as Partial<EvidenceRecord> | null;
   if (!record || typeof record !== 'object'

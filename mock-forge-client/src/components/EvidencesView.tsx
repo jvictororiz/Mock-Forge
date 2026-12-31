@@ -188,7 +188,8 @@ export function EvidencesView() {
   const handleDelete = async (id: string) => {
     if (!confirm(t.evidences.deleteConfirm)) return;
     try {
-      await window.mockforge.evidences.delete(id);
+      const deleted = await window.mockforge.evidences.delete(id);
+      if (!deleted) showToast(t.evidences.notFound, 'error');
     } catch {
       showToast(t.evidences.notFound, 'error');
     }
@@ -201,7 +202,8 @@ export function EvidencesView() {
   const handleExport = async (id: string, format: 'video' | 'mockforge') => {
     try {
       const result = await window.mockforge.evidences.export(id, format);
-      if (!result.success && !result.canceled && result.error) showToast(result.error, 'error');
+      if (result.success) showToast(t.mirror.recordingSaved, 'success');
+      else if (!result.canceled && result.error) showToast(result.error, 'error');
     } catch (error) {
       showToast(error instanceof Error ? error.message : t.evidences.notFound, 'error');
     }
@@ -213,6 +215,8 @@ export function EvidencesView() {
       if (result.canceled) return;
       if (result.success && result.record) {
         showToast(t.evidences.imported(result.record.meta.name), 'success');
+        // Multi-import: some files may have failed while others landed.
+        if (result.error) showToast(`${t.evidences.importFailed}: ${result.error}`, 'error');
         setCompareRecords(null);
         setSelected(result.record);
         void refresh();

@@ -25,6 +25,17 @@ export function EvidencePreviewDialog({ record, onClose }: EvidencePreviewDialog
   const [previewError, setPreviewError] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
 
+  // Esc behaves like × / Keep: the evidence stays in the library.
+  // It must never silently discard, and not while an action is running.
+  useEffect(() => {
+    if (!record) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busy) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [record, busy, onClose]);
+
   useEffect(() => {
     setPreviewError(false);
     const video = videoRef.current;
@@ -46,6 +57,8 @@ export function EvidencePreviewDialog({ record, onClose }: EvidencePreviewDialog
       const result = await window.mockforge.evidences.copyVideo(meta.id);
       if (result.success) showToast(t.mirror.recordingCopied, 'success');
       else showToast(result.error ?? t.mirror.captureFailed, 'error');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : t.mirror.captureFailed, 'error');
     } finally {
       setBusy(false);
     }
@@ -58,6 +71,8 @@ export function EvidencePreviewDialog({ record, onClose }: EvidencePreviewDialog
       if (result.canceled) return;
       if (result.success) showToast(t.mirror.recordingSaved, 'success');
       else showToast(result.error ?? t.mirror.captureFailed, 'error');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : t.mirror.captureFailed, 'error');
     } finally {
       setBusy(false);
     }
@@ -67,7 +82,19 @@ export function EvidencePreviewDialog({ record, onClose }: EvidencePreviewDialog
     if (!confirm(t.evidences.discardConfirm)) return;
     setBusy(true);
     try {
-      await window.mockforge.evidences.delete(meta.id);
+      // Release the video file before deleting: on Windows an open
+      // media handle makes rm fail with EBUSY.
+      const video = videoRef.current;
+      if (video) {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+      }
+      const deleted = await window.mockforge.evidences.delete(meta.id);
+      if (!deleted) {
+        showToast(t.evidences.notFound, 'error');
+        return;
+      }
       showToast(t.evidences.discarded, 'success');
       onClose();
     } catch {
@@ -78,7 +105,7 @@ export function EvidencePreviewDialog({ record, onClose }: EvidencePreviewDialog
   };
 
   return createPortal(
-    <div style={styles.overlay} onMouseDown={onClose}>
+    <div style={styles.overlay} onMouseDown={() => { if (!busy) onClose(); }}>
       <div
         style={styles.dialog}
         role="dialog"
@@ -91,7 +118,8 @@ export function EvidencePreviewDialog({ record, onClose }: EvidencePreviewDialog
           <button
             type="button"
             style={styles.closeButton}
-            onClick={onClose}
+            onClick={() => { if (!busy) onClose(); }}
+            disabled={busy}
             aria-label={t.evidences.keepInLibrary}
           >
             ×

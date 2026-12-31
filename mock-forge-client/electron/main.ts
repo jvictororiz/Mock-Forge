@@ -654,6 +654,13 @@ function importEvidenceFile(filePath: string): EvidenceImportResult {
       return { success: false, error: 'File is too large to be a MockForge evidence' };
     }
     const unpacked = unpackMockforgeEvidence(readFileSync(filePath));
+    // The entry name (magic-verified in unpack) is the truth about the
+    // container; meta.mimeType inside the file is untrusted and may
+    // claim mp4 for a WebM payload or vice versa.
+    unpacked.record.meta = {
+      ...unpacked.record.meta,
+      mimeType: unpacked.videoEntry.endsWith('.mp4') ? 'video/mp4' : 'video/webm',
+    };
     const record = evidenceStorage.importRecord(unpacked.record, Buffer.from(unpacked.video));
     return { success: true, record, name: record.meta.name };
   } catch (error) {
@@ -662,7 +669,7 @@ function importEvidenceFile(filePath: string): EvidenceImportResult {
 }
 
 function flushPendingEvidenceImports(): void {
-  if (!rendererReady || !mainWindow) return;
+  if (!rendererReady || !mainWindow || mainWindow.isDestroyed()) return;
   while (pendingEvidenceImports.length > 0) {
     const filePath = pendingEvidenceImports.shift()!;
     const result = importEvidenceFile(filePath);
@@ -674,15 +681,23 @@ function flushPendingEvidenceImports(): void {
   }
 }
 
-function queueEvidenceImports(filePaths: string[]): void {
+function queueEvidenceImports(filePaths: string[], workingDirectory?: string): void {
   const mockforgeFiles = filePaths.filter(
     (filePath) => typeof filePath === 'string' && filePath.toLowerCase().endsWith('.mockforge'),
   );
   if (mockforgeFiles.length === 0) return;
-  pendingEvidenceImports.push(...mockforgeFiles.map((filePath) => resolve(filePath)));
-  if (mainWindow) {
+  // Relative paths resolve against the launching process's cwd, which
+  // for second-instance is NOT this process's cwd.
+  pendingEvidenceImports.push(
+    ...mockforgeFiles.map((filePath) => resolve(workingDirectory ?? process.cwd(), filePath)),
+  );
+  if (mainWindow && !mainWindow.isDestroyed()) {
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.focus();
+  } else if (app.isReady()) {
+    // macOS: window closed but app alive — reopen so the import is
+    // visible instead of sitting in the queue until a manual reopen.
+    createWindow();
   }
   flushPendingEvidenceImports();
 }
@@ -691,8 +706,8 @@ const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
 } else {
-  app.on('second-instance', (_event, argv) => {
-    queueEvidenceImports(argv.slice(1));
+  app.on('second-instance', (_event, argv, workingDirectory) => {
+    queueEvidenceImports(argv.slice(1), workingDirectory);
   });
   // Cold start with a file argument (Windows/Linux file association).
   queueEvidenceImports(process.argv.slice(app.isPackaged ? 1 : 2));
@@ -700,7 +715,7 @@ if (!gotSingleInstanceLock) {
 
 app.on('open-file', (event, filePath) => {
   event.preventDefault();
-  queueEvidenceImports([filePath]);
+  if (gotSingleInstanceLock) queueEvidenceImports([filePath]);
 });
 
 protocol.registerSchemesAsPrivileged([
@@ -708,6 +723,10 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 app.whenReady().then(() => {
+  // app.quit() above is asynchronous; without this guard the losing
+  // second instance still creates a window and starts services that
+  // fight the running instance over ports.
+  if (!gotSingleInstanceLock) return;
   protocol.handle('mockforge-evidence', (request) => {
     try {
       const id = new URL(request.url).hostname;
@@ -991,16 +1010,25 @@ ipcMain.handle('evidences:export', async (_e, id: string, format: 'video' | 'moc
       : { name: extension.toUpperCase(), extensions: [extension] }],
   });
   if (result.canceled || !result.filePath) return { success: false, canceled: true };
+  // Some save dialogs (Linux) do not append the filter extension; a
+  // .mockforge file without its extension loses the OS association
+  // and is hidden by the import dialog's filter.
+  const targetPath = result.filePath.toLowerCase().endsWith(`.${extension}`)
+    ? result.filePath
+    : `${result.filePath}.${extension}`;
+  if (evidenceStorage.containsPath(targetPath)) {
+    return { success: false, error: 'Choose a folder outside the MockForge evidence library' };
+  }
   try {
-    ensureParentDirectory(result.filePath);
+    ensureParentDirectory(targetPath);
     if (asMockforge) {
       const video = evidenceStorage.readVideo(id);
       if (!video) return { success: false, error: 'Evidence not found' };
-      writeFileSync(result.filePath, packMockforgeEvidence(record, video, { appVersion: packageJson.version }));
+      writeFileSync(targetPath, packMockforgeEvidence(record, video, { appVersion: packageJson.version }));
     } else {
-      copyFileSync(videoPath, result.filePath);
+      copyFileSync(videoPath, targetPath);
     }
-    return { success: true, path: result.filePath };
+    return { success: true, path: targetPath };
   } catch (error) {
     return { success: false, error: error instanceof Error ? error.message : 'Export failed' };
   }
@@ -1008,11 +1036,23 @@ ipcMain.handle('evidences:export', async (_e, id: string, format: 'video' | 'moc
 ipcMain.handle('evidences:import', async () => {
   const result = await dialog.showOpenDialog(mainWindow!, {
     title: 'Import .mockforge evidence',
-    properties: ['openFile'],
+    properties: ['openFile', 'multiSelections'],
     filters: [{ name: 'MockForge evidence', extensions: ['mockforge'] }],
   });
   if (result.canceled || result.filePaths.length === 0) return { success: false, canceled: true };
-  return importEvidenceFile(result.filePaths[0]);
+  let first: EvidenceImportResult | null = null;
+  const errors: string[] = [];
+  for (const filePath of result.filePaths) {
+    const imported = importEvidenceFile(filePath);
+    if (imported.success && !first) first = imported;
+    if (!imported.success && imported.error) errors.push(imported.error);
+  }
+  if (first) {
+    return errors.length > 0
+      ? { ...first, error: errors.join('; ') }
+      : first;
+  }
+  return { success: false, error: errors.join('; ') || 'Import failed' };
 });
 ipcMain.handle('evidences:copy-video', async (_e, id: string) => {
   const record = evidenceStorage.get(id);
