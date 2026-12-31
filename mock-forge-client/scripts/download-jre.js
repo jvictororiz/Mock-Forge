@@ -16,28 +16,32 @@ const DEST_ROOT = join(__dirname, '..', 'resources', 'jre');
 const MIN_JRE_SIZE = 20_000_000;
 const DOWNLOAD_TIMEOUT_MS = 5 * 60 * 1000;
 
+// Cross-builds (e.g. arm64 package on an Intel runner) set
+// MOCKFORGE_TARGET_ARCH so the bundled JRE matches the package arch.
+const TARGET_ARCH = process.env.MOCKFORGE_TARGET_ARCH || process.arch;
+
 function getPlatformKey() {
   if (process.platform === 'darwin') {
-    return process.arch === 'arm64' ? 'macos-arm64' : 'macos-x64';
+    return TARGET_ARCH === 'arm64' ? 'macos-arm64' : 'macos-x64';
   }
   if (process.platform === 'win32') {
     return process.arch === 'ia32' ? 'win-ia32' : 'win-x64';
   }
   if (process.platform === 'linux') {
-    return process.arch === 'arm64' ? 'linux-arm64' : 'linux-x64';
+    return TARGET_ARCH === 'arm64' ? 'linux-arm64' : 'linux-x64';
   }
   return null;
 }
 
 function getAdoptiumTarget() {
   if (process.platform === 'darwin') {
-    return { os: 'mac', arch: process.arch === 'arm64' ? 'aarch64' : 'x64', ext: 'tar.gz' };
+    return { os: 'mac', arch: TARGET_ARCH === 'arm64' ? 'aarch64' : 'x64', ext: 'tar.gz' };
   }
   if (process.platform === 'win32') {
     return { os: 'windows', arch: process.arch === 'ia32' ? 'x86' : 'x64', ext: 'zip' };
   }
   if (process.platform === 'linux') {
-    return { os: 'linux', arch: process.arch === 'arm64' ? 'aarch64' : 'x64', ext: 'tar.gz' };
+    return { os: 'linux', arch: TARGET_ARCH === 'arm64' ? 'aarch64' : 'x64', ext: 'tar.gz' };
   }
   return null;
 }

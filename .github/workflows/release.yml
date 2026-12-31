@@ -69,10 +69,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Pinned: macos-latest arm64 jobs queued 15+ minutes and were
-          # cancelled by GitHub during the 0.8.1 release (2026-12-30);
-          # macos-14 is no longer supported.
-          - os: macos-26
+          # arm64 cross-built on the Intel runner: GitHub arm64 mac
+          # jobs queued 15+ minutes and were cancelled before starting
+          # during the 0.8.1 and 0.8.2 releases (2026-12-30).
+          # electron-builder packages arm64 fine unsigned, and
+          # MOCKFORGE_TARGET_ARCH makes the bundled JRE arm64 too.
+          - os: macos-15-intel
             arch: arm64
           # Last free Intel image. macos-13 was removed, so that job queued forever.
           - os: macos-15-intel
@@ -111,9 +113,13 @@ jobs:
 
       - name: Download bundled JRE
         run: npm run download-jre
+        env:
+          MOCKFORGE_TARGET_ARCH: ${{ matrix.arch }}
 
       - name: Prepare JRE for packaging
         run: npm run prepare-jre-for-build
+        env:
+          MOCKFORGE_TARGET_ARCH: ${{ matrix.arch }}
 
       - name: Package macOS ${{ matrix.arch }} (electron-builder)
         run: npm run build:mac:ci -- --${{ matrix.arch }}
