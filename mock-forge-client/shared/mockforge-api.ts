@@ -2,6 +2,7 @@ import type { Environment, Route, CapturedRequest, ServerStatus, AdbDevice, Mock
 import type { EnvironmentChangedPayload, EnvironmentSaveResult } from './mcpBridge';
 import type { AppUpdateCheckResult } from './appUpdate';
 import type { LogcatEntry } from './logcat';
+import type { AdbPairingStatus } from './adbPairing';
 import type { ConsumerPlatform } from './consumerUtils';
 import type { EnvironmentSnapshot, TrafficSession, TrafficSessionMeta } from './sessionTypes';
 import type { SessionComparison, CompareOptions } from './comparisonTypes';
@@ -62,6 +63,10 @@ export interface MockForgeAPI {
     connectDevice: (deviceId: string) => Promise<{ success: boolean; deviceId?: string; error?: string }>;
     setup: () => Promise<{ success: boolean; devices?: string[]; error?: string }>;
     openDeepLink: (deviceId: string, uri: string) => Promise<{ success: boolean; error?: string; output?: string }>;
+    pairStart: () => Promise<AdbPairingStatus>;
+    pairStop: () => Promise<{ success: boolean }>;
+    pairManual: (hostPort: string, code: string) => Promise<AdbPairingStatus>;
+    onPairStatus: (callback: (status: AdbPairingStatus) => void) => () => void;
   };
   logcat: {
     start: (deviceId: string) => Promise<{ success: boolean; error?: string }>;
