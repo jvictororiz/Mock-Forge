@@ -19,6 +19,10 @@ export type Messages = {
     ctaPrimary: string;
     ctaSecondary: string;
   };
+  demo: {
+    alt: string;
+    caption: string;
+  };
   product: {
     title: string;
     sub: string;
@@ -95,6 +99,10 @@ export const messages: Messages = {
     sub: 'Um mock server visual que mocka os dois sentidos: a resposta que volta pro app e a requisição que sai dele. Intercepte chamadas HTTP, altere um campo e encaminhe pro backend real — ou responda localmente, sem depender do backend.',
     ctaPrimary: 'Baixar agora',
     ctaSecondary: 'Conhecer o produto',
+  },
+  demo: {
+    alt: 'Demonstração do MockForge: editor de mocks, tráfego capturado, device espelhado com logcat e analytics, e pareamento via QR code',
+    caption: 'Mock de request e response, tráfego ao vivo, logcat com analytics e pareamento sem cabo — tudo no mesmo app.',
   },
   product: {
     title: 'Do tráfego real ao mock em poucos cliques',
