@@ -12,11 +12,59 @@ const BORDER = '#30363d';
 const TEXT = '#ffffff';
 const MUTED = '#8b949e';
 const KIND_COLORS: Record<EvidenceEvent['kind'], string> = {
-  analytics: '#a371f7',
-  endpoint: '#58a6ff',
-  error: '#f85149',
-  deeplink: '#ffa657',
+  analytics: '#c084fc',
+  endpoint: '#4da3ff',
+  error: '#ff6b64',
+  deeplink: '#ffb86b',
 };
+const KIND_TINTS: Record<EvidenceEvent['kind'], string> = {
+  analytics: 'rgba(192,132,252,0.10)',
+  endpoint: 'rgba(77,163,255,0.09)',
+  error: 'rgba(255,107,100,0.10)',
+  deeplink: 'rgba(255,184,107,0.10)',
+};
+const METHOD_COLORS: Record<string, string> = {
+  GET: '#4da3ff',
+  POST: '#3fb950',
+  PUT: '#ffb86b',
+  PATCH: '#ffb86b',
+  DELETE: '#ff6b64',
+};
+
+function statusColor(status?: number): string {
+  if (!status) return MUTED;
+  if (status < 300) return '#3fb950';
+  if (status < 400) return '#4da3ff';
+  if (status < 500) return '#ffb86b';
+  return '#ff6b64';
+}
+
+/** Small filled pill label; returns its width. */
+function drawPill(
+  ctx: CanvasRenderingContext2D,
+  label: string,
+  x: number,
+  y: number,
+  color: string,
+  filled = true,
+): number {
+  ctx.font = 'bold 19px sans-serif';
+  const w = ctx.measureText(label).width + 26;
+  if (filled) {
+    ctx.fillStyle = color;
+    roundRect(ctx, x, y, w, 32, 16);
+    ctx.fill();
+    ctx.fillStyle = '#0d1117';
+  } else {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    roundRect(ctx, x, y, w, 32, 16);
+    ctx.stroke();
+    ctx.fillStyle = color;
+  }
+  ctx.fillText(label, x + 13, y + 23);
+  return w;
+}
 
 function roundRect(
   ctx: CanvasRenderingContext2D,
@@ -36,7 +84,7 @@ function eventHeight(event: EvidenceEvent): number {
     const rows = Math.ceil(Object.keys(event.params).length / 2);
     return 64 + rows * 46 + 18;
   }
-  return event.subtitle ? 104 : 76;
+  return event.kind === 'endpoint' ? 108 : event.subtitle ? 108 : 80;
 }
 
 function drawEvent(
@@ -47,92 +95,161 @@ function drawEvent(
   width: number,
   alpha: number,
   highlighted: boolean,
+  pt: boolean,
 ): number {
   const height = eventHeight(event);
+  const color = KIND_COLORS[event.kind];
+  // Timeline geometry: timestamp | rail+node | card.
+  const railX = x + 138;
+  const cardX = x + 178;
+  const cardWidth = width - 178;
   ctx.save();
   ctx.globalAlpha = alpha;
-  if (highlighted) {
-    ctx.fillStyle = PANEL;
-    roundRect(ctx, x - 15, y - 12, width + 30, height, 16);
-    ctx.fill();
-    ctx.fillStyle = KIND_COLORS[event.kind];
-    roundRect(ctx, x - 15, y - 12, 8, height, 4);
-    ctx.fill();
-  }
 
-  ctx.fillStyle = MUTED;
-  ctx.font = '26px sans-serif';
+  // Card with kind tint + colored left border; latest pops more.
+  ctx.fillStyle = highlighted ? '#262d38' : KIND_TINTS[event.kind];
+  roundRect(ctx, cardX, y - 12, cardWidth, height, 16);
+  ctx.fill();
+  if (highlighted) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    roundRect(ctx, cardX, y - 12, cardWidth, height, 16);
+    ctx.stroke();
+  }
+  ctx.fillStyle = color;
+  roundRect(ctx, cardX, y - 12, 8, height, 4);
+  ctx.fill();
+
+  // Timestamp left of the rail.
+  ctx.fillStyle = '#c9d4e0';
+  ctx.font = 'bold 25px monospace';
   ctx.fillText(formatRelativeTime(event.atMs), x, y + 36);
 
-  const iconX = x + 150;
-  ctx.fillStyle = KIND_COLORS[event.kind];
-  if (event.kind === 'analytics') {
+  // Node on the rail, with a soft glow for the latest event.
+  if (highlighted) {
+    ctx.fillStyle = `${color}44`;
+    ctx.beginPath();
+    ctx.arc(railX, y + 26, 22, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(railX, y + 26, highlighted ? 12 : 10, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = BG;
+  ctx.beginPath();
+  ctx.arc(railX, y + 26, 4.5, 0, Math.PI * 2);
+  ctx.fill();
+  // Connector from node to card.
+  ctx.strokeStyle = `${color}88`;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(railX + 12, y + 26);
+  ctx.lineTo(cardX, y + 26);
+  ctx.stroke();
+
+  const textX = cardX + 28;
+  const badgeLabel = event.kind === 'analytics' ? 'ANALYTICS'
+    : event.kind === 'endpoint' ? 'ENDPOINT'
+      : event.kind === 'error' ? (pt ? 'ERRO' : 'ERROR')
+        : 'DEEP LINK';
+  const badgeWidth = drawPill(ctx, badgeLabel, textX, y + 2, color);
+
+  if (event.kind === 'endpoint') {
+    // Method pill + mono path + colored status: unmistakably a network call.
+    const method = (event.method ?? event.title.split(' ')[0] ?? '').toUpperCase();
+    const path = event.path ?? event.title.replace(/^\S+\s+/, '').replace(/\s*→.*$/, '');
+    let cursor = textX + badgeWidth + 16;
+    if (method) {
+      cursor += drawPill(ctx, method, cursor, y + 2, METHOD_COLORS[method] ?? '#8b949e') + 16;
+    }
+    ctx.fillStyle = TEXT;
+    ctx.font = 'bold 33px monospace';
+    const shownPath = path.length > 34 ? `${path.slice(0, 33)}…` : path;
+    ctx.fillText(shownPath, cursor, y + 34);
+    cursor += ctx.measureText(shownPath).width + 18;
+    if (event.status) {
+      ctx.fillStyle = statusColor(event.status);
+      ctx.font = 'bold 33px monospace';
+      ctx.fillText(`→ ${event.status}`, cursor, y + 34);
+    }
+    // Mock/forward badge + duration on the second line.
+    let subX = textX;
+    const mockLabel = event.mocked === 'both' ? 'MOCK REQUEST + RESPONSE'
+      : event.mocked === 'request' ? 'MOCK REQUEST ↑'
+        : event.mocked === 'response' ? 'MOCK RESPONSE ↓' : 'FORWARD';
+    subX += drawPill(ctx, mockLabel, subX, y + 50, event.mocked ? '#3fb950' : '#8b949e', false) + 16;
+    if (event.durationMs != null) {
+      ctx.fillStyle = '#c9d4e0';
+      ctx.font = '25px sans-serif';
+      ctx.fillText(`${event.durationMs}ms`, subX, y + 74);
+    }
+  } else if (event.kind === 'analytics') {
+    // Bar-chart icon + event name + source, params chips below.
+    const iconX = textX + badgeWidth + 18;
+    ctx.fillStyle = color;
     [14, 24, 36].forEach((h, i) => {
       roundRect(ctx, iconX + i * 14, y + 36 - h, 10, h, 3);
       ctx.fill();
     });
-  } else {
+    const titleX = iconX + 56;
+    ctx.fillStyle = TEXT;
     ctx.font = 'bold 34px sans-serif';
-    const glyph = event.kind === 'endpoint'
-      ? (event.mocked === 'request' || event.mocked === 'both' ? '↑' : '↓')
-      : event.kind === 'error' ? '!' : '↗';
-    ctx.fillText(glyph, iconX, y + 36);
-  }
-
-  const textX = x + 215;
-  ctx.fillStyle = TEXT;
-  ctx.font = 'bold 34px sans-serif';
-  const title = event.title.length > 52 ? `${event.title.slice(0, 51)}…` : event.title;
-  ctx.fillText(title, textX, y + 34);
-  if (event.source) {
-    const titleWidth = ctx.measureText(title).width;
-    ctx.fillStyle = KIND_COLORS[event.kind];
-    ctx.font = '24px sans-serif';
-    ctx.fillText(event.source, textX + titleWidth + 16, y + 34);
-  }
-
-  if (event.kind === 'analytics' && event.params && Object.keys(event.params).length > 0) {
-    // Two columns of key=value chips with rounded outlines, fully readable
-    // for item-by-item comparison with a product table.
-    const entries = Object.entries(event.params);
-    const colWidth = (width - 215) / 2;
-    entries.forEach(([key, value], index) => {
-      const cx = textX + (index % 2) * colWidth;
-      const cy = y + 56 + Math.floor(index / 2) * 46;
-      ctx.strokeStyle = '#46505a';
-      ctx.lineWidth = 2;
-      roundRect(ctx, cx - 14, cy - 6, colWidth - 40, 42, 12);
-      ctx.stroke();
-      ctx.font = 'bold 25px monospace';
-      const maxValueWidth = colWidth - 90;
-      let shownValue = value;
-      while (shownValue.length > 1 && ctx.measureText(shownValue).width > maxValueWidth) {
-        shownValue = `${shownValue.slice(0, -2)}…`;
-      }
-      const valueWidth = ctx.measureText(shownValue).width;
-      ctx.font = '25px monospace';
-      ctx.fillStyle = MUTED;
-      let shownKey = key;
-      const maxKeyWidth = colWidth - 74 - valueWidth - 24;
-      while (shownKey.length > 1 && ctx.measureText(shownKey).width > maxKeyWidth) {
-        shownKey = `${shownKey.slice(0, -2)}…`;
-      }
-      ctx.fillText(shownKey, cx, cy + 24);
-      ctx.font = 'bold 25px monospace';
-      ctx.fillStyle = '#e6edf3';
-      ctx.fillText(shownValue, cx + colWidth - 74 - valueWidth, cy + 24);
-    });
-  } else if (event.subtitle) {
-    ctx.fillStyle = '#aab4be';
-    ctx.font = '25px sans-serif';
-    const subtitle = event.subtitle.length > 78
-      ? `${event.subtitle.slice(0, 77)}…`
-      : event.subtitle;
-    ctx.fillText(subtitle, textX, y + 78);
+    const title = event.title.length > 40 ? `${event.title.slice(0, 39)}…` : event.title;
+    ctx.fillText(title, titleX, y + 34);
+    if (event.source) {
+      const titleWidth = ctx.measureText(title).width;
+      ctx.fillStyle = color;
+      ctx.font = 'bold 24px sans-serif';
+      ctx.fillText(event.source, titleX + titleWidth + 16, y + 34);
+    }
+    if (event.params && Object.keys(event.params).length > 0) {
+      const entries = Object.entries(event.params);
+      const colWidth = (cardWidth - 56) / 2;
+      entries.forEach(([key, value], index) => {
+        const cx = textX + (index % 2) * colWidth;
+        const cy = y + 56 + Math.floor(index / 2) * 46;
+        ctx.strokeStyle = 'rgba(192,132,252,0.55)';
+        ctx.lineWidth = 2;
+        roundRect(ctx, cx - 14, cy - 6, colWidth - 40, 42, 12);
+        ctx.stroke();
+        ctx.font = 'bold 25px monospace';
+        const maxValueWidth = colWidth - 90;
+        let shownValue = value;
+        while (shownValue.length > 1 && ctx.measureText(shownValue).width > maxValueWidth) {
+          shownValue = `${shownValue.slice(0, -2)}…`;
+        }
+        const valueWidth = ctx.measureText(shownValue).width;
+        ctx.font = '25px monospace';
+        ctx.fillStyle = '#aeb9c6';
+        let shownKey = key;
+        const maxKeyWidth = colWidth - 74 - valueWidth - 24;
+        while (shownKey.length > 1 && ctx.measureText(shownKey).width > maxKeyWidth) {
+          shownKey = `${shownKey.slice(0, -2)}…`;
+        }
+        ctx.fillText(shownKey, cx, cy + 24);
+        ctx.font = 'bold 25px monospace';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(shownValue, cx + colWidth - 74 - valueWidth, cy + 24);
+      });
+    }
+  } else {
+    ctx.fillStyle = TEXT;
+    ctx.font = 'bold 34px sans-serif';
+    const title = event.title.length > 44 ? `${event.title.slice(0, 43)}…` : event.title;
+    ctx.fillText(title, textX + badgeWidth + 18, y + 34);
+    if (event.subtitle) {
+      ctx.fillStyle = '#c9d4e0';
+      ctx.font = '25px sans-serif';
+      const subtitle = event.subtitle.length > 72
+        ? `${event.subtitle.slice(0, 71)}…`
+        : event.subtitle;
+      ctx.fillText(subtitle, textX, y + 78);
+    }
   }
 
   ctx.restore();
-  return height + 14;
+  return height + 22;
 }
 
 export interface EvidenceFrameState {
@@ -209,7 +326,7 @@ export function drawEvidenceFrame(
   const timelineWidth = EVIDENCE_WIDTH - 70 - tx;
   const bottom = EVIDENCE_HEIGHT - 110;
   const allEvents = state.visibleEvents;
-  const allHeights = allEvents.map((e) => eventHeight(e) + 14);
+  const allHeights = allEvents.map((e) => eventHeight(e) + 22);
   // Keep only the latest events that fit; they anchor to the bottom.
   let startIndex = allEvents.length;
   let totalHeight = 0;
@@ -225,11 +342,24 @@ export function drawEvidenceFrame(
   ctx.rect(tx - 20, 145, timelineWidth + 40, bottom - 145);
   ctx.clip();
   let y = bottom - totalHeight + 12;
+  // Vertical timeline rail behind the event nodes.
+  if (events.length > 0) {
+    const railGradient = ctx.createLinearGradient(0, y, 0, bottom);
+    railGradient.addColorStop(0, 'rgba(139,148,158,0.25)');
+    railGradient.addColorStop(1, 'rgba(192,132,252,0.85)');
+    ctx.strokeStyle = railGradient;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(tx + 138, Math.max(158, y + 26));
+    ctx.lineTo(tx + 138, bottom - 30);
+    ctx.stroke();
+  }
   events.forEach((event, index) => {
     const age = events.length - 1 - index;
-    const alpha = age === 0 ? 1 : age === 1 ? 0.92 : age === 2 ? 0.75 : age === 3 ? 0.6 : 0.45;
+    // Barely-there fading: the timeline stays vivid like the mockup.
+    const alpha = age === 0 ? 1 : age === 1 ? 0.97 : age === 2 ? 0.92 : age === 3 ? 0.87 : 0.82;
     if (y + heights[index] > 150 && y < bottom) {
-      drawEvent(ctx, event, tx, y, timelineWidth, alpha, age <= 1);
+      drawEvent(ctx, event, tx, y, timelineWidth, alpha, age === 0, pt);
     }
     y += heights[index];
   });

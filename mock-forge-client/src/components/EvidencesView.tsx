@@ -10,11 +10,28 @@ import {
 } from '../../shared/evidence';
 
 const KIND_COLORS: Record<EvidenceEvent['kind'], string> = {
-  analytics: '#a371f7',
-  endpoint: '#58a6ff',
-  error: '#f85149',
-  deeplink: '#ffa657',
+  analytics: '#c084fc',
+  endpoint: '#4da3ff',
+  error: '#ff6b64',
+  deeplink: '#ffb86b',
 };
+const KIND_TINTS: Record<EvidenceEvent['kind'], string> = {
+  analytics: 'rgba(192,132,252,0.10)',
+  endpoint: 'rgba(77,163,255,0.09)',
+  error: 'rgba(255,107,100,0.10)',
+  deeplink: 'rgba(255,184,107,0.10)',
+};
+const METHOD_COLORS: Record<string, string> = {
+  GET: '#4da3ff', POST: '#3fb950', PUT: '#ffb86b', PATCH: '#ffb86b', DELETE: '#ff6b64',
+};
+
+function statusColor(status?: number): string {
+  if (!status) return 'inherit';
+  if (status < 300) return '#3fb950';
+  if (status < 400) return '#4da3ff';
+  if (status < 500) return '#ffb86b';
+  return '#ff6b64';
+}
 
 function videoUrl(id: string): string {
   return `mockforge-evidence://${id}/video`;
@@ -25,17 +42,42 @@ function TimelineList({ events, unmatched, onlyHereLabel }: {
   unmatched?: Set<string>;
   onlyHereLabel: string;
 }) {
+  const { t } = useI18n();
+  const badgeLabel = (kind: EvidenceEvent['kind']) => (kind === 'analytics' ? t.evidences.badgeAnalytics
+    : kind === 'endpoint' ? t.evidences.badgeEndpoint
+      : kind === 'error' ? t.evidences.badgeError : t.evidences.badgeDeepLink);
   return (
     <div style={styles.timeline}>
       {events.map((event) => {
         const isUnmatched = unmatched?.has(event.id);
+        const color = KIND_COLORS[event.kind];
         return (
-          <div key={event.id} style={{ ...styles.eventRow, ...(isUnmatched ? styles.eventUnmatched : {}) }}>
+          <div key={event.id} style={styles.eventRow}>
             <span style={styles.eventTime}>{formatRelativeTime(event.atMs)}</span>
-            <span style={{ ...styles.eventDot, background: KIND_COLORS[event.kind] }} />
-            <div style={styles.eventBody}>
+            <span style={styles.railCell}>
+              <span style={{ ...styles.eventDot, background: color, boxShadow: `0 0 0 4px ${color}33` }} />
+            </span>
+            <div style={{
+              ...styles.eventBody,
+              background: KIND_TINTS[event.kind],
+              borderLeft: `4px solid ${color}`,
+              ...(isUnmatched ? styles.eventUnmatched : {}),
+            }}>
               <div style={styles.eventTitle}>
-                {event.title}
+                <span style={{ ...styles.kindBadge, background: color }}>{badgeLabel(event.kind)}</span>
+                {event.kind === 'endpoint' && event.method ? (
+                  <>
+                    <span style={{ ...styles.methodBadge, background: METHOD_COLORS[event.method.toUpperCase()] ?? '#8b949e' }}>
+                      {event.method.toUpperCase()}
+                    </span>
+                    <span style={styles.eventPath}>{event.path ?? event.title}</span>
+                    {event.status ? (
+                      <span style={{ ...styles.eventStatus, color: statusColor(event.status) }}>→ {event.status}</span>
+                    ) : null}
+                  </>
+                ) : (
+                  <span>{event.title}</span>
+                )}
                 {event.source ? <span style={styles.eventSource}> {event.source}</span> : null}
                 {isUnmatched ? <span style={styles.onlyHere}> {onlyHereLabel}</span> : null}
               </div>
@@ -268,18 +310,23 @@ const styles: Record<string, React.CSSProperties> = {
   playerColumn: { display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 },
   playerName: { fontWeight: 700, wordBreak: 'break-all' },
   video: { width: '100%', aspectRatio: '16/9', background: '#000', borderRadius: 10 },
-  timeline: { display: 'flex', flexDirection: 'column', gap: 4 },
-  eventRow: { display: 'flex', gap: 10, alignItems: 'flex-start', padding: '8px 10px', borderRadius: 8 },
+  timeline: { display: 'flex', flexDirection: 'column', gap: 8, position: 'relative' },
+  eventRow: { display: 'flex', gap: 10, alignItems: 'stretch' },
+  railCell: { position: 'relative', width: 18, flexShrink: 0, display: 'flex', justifyContent: 'center', background: 'linear-gradient(rgba(139,148,158,0.35), rgba(192,132,252,0.7)) center / 3px 100% no-repeat' },
   eventUnmatched: { background: 'rgba(255,166,87,0.12)', outline: '1px solid rgba(255,166,87,0.45)' },
   eventTime: { fontVariantNumeric: 'tabular-nums', opacity: 0.65, fontSize: 13, paddingTop: 2 },
-  eventDot: { width: 10, height: 10, borderRadius: '50%', marginTop: 5, flexShrink: 0 },
-  eventBody: { minWidth: 0 },
+  eventDot: { width: 12, height: 12, borderRadius: '50%', marginTop: 14, flexShrink: 0, zIndex: 1 },
+  eventBody: { minWidth: 0, flex: 1, padding: '8px 12px', borderRadius: 10 },
+  kindBadge: { color: '#0d1117', fontSize: 10.5, fontWeight: 800, letterSpacing: 0.6, borderRadius: 999, padding: '2px 9px', marginRight: 8, verticalAlign: 2 },
+  methodBadge: { color: '#0d1117', fontSize: 11, fontWeight: 800, borderRadius: 999, padding: '2px 9px', marginRight: 8, verticalAlign: 2 },
+  eventPath: { fontFamily: 'monospace', fontSize: 14 },
+  eventStatus: { fontFamily: 'monospace', fontWeight: 800, marginLeft: 8 },
   eventTitle: { fontWeight: 600, fontSize: 14, wordBreak: 'break-word' },
   eventSource: { color: '#a371f7', fontWeight: 500, fontSize: 12 },
   onlyHere: { color: '#ffa657', fontSize: 12, fontWeight: 700 },
   eventSubtitle: { fontSize: 13, opacity: 0.75 },
   chips: { display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 },
-  chip: { display: 'inline-flex', gap: 8, alignItems: 'baseline', border: '1px solid #46505a', borderRadius: 999, padding: '2px 10px', fontFamily: 'monospace', fontSize: 12.5 },
+  chip: { display: 'inline-flex', gap: 8, alignItems: 'baseline', border: '1px solid rgba(192,132,252,0.55)', borderRadius: 999, padding: '2px 10px', fontFamily: 'monospace', fontSize: 12.5 },
   chipKey: { opacity: 0.65 },
   chipValue: { fontWeight: 700 },
 };
