@@ -18,10 +18,10 @@ const KIND_COLORS: Record<EvidenceEvent['kind'], string> = {
   deeplink: '#ffb86b',
 };
 const KIND_TINTS: Record<EvidenceEvent['kind'], string> = {
-  analytics: 'rgba(192,132,252,0.10)',
-  endpoint: 'rgba(77,163,255,0.09)',
-  error: 'rgba(255,107,100,0.10)',
-  deeplink: 'rgba(255,184,107,0.10)',
+  analytics: 'rgba(192,132,252,0.045)',
+  endpoint: 'rgba(77,163,255,0.04)',
+  error: 'rgba(255,107,100,0.045)',
+  deeplink: 'rgba(255,184,107,0.045)',
 };
 const METHOD_COLORS: Record<string, string> = {
   GET: '#4da3ff',
@@ -32,14 +32,18 @@ const METHOD_COLORS: Record<string, string> = {
 };
 
 function statusColor(status?: number): string {
-  if (!status) return MUTED;
+  if (status == null || status === 0) return '#ff6b64';
   if (status < 300) return '#3fb950';
   if (status < 400) return '#4da3ff';
   if (status < 500) return '#ffb86b';
   return '#ff6b64';
 }
 
-/** Small filled pill label; returns its width. */
+/**
+ * Pill label; returns its width. The type tag is drawn `prominent` — it is
+ * the event's identity and the first thing the eye should land on — while
+ * secondary pills (method, mock/forward) stay smaller and quieter.
+ */
 function drawPill(
   ctx: CanvasRenderingContext2D,
   label: string,
@@ -47,22 +51,26 @@ function drawPill(
   y: number,
   color: string,
   filled = true,
+  prominent = false,
 ): number {
-  ctx.font = 'bold 19px sans-serif';
-  const w = ctx.measureText(label).width + 26;
+  const fontSize = prominent ? 23 : 18;
+  const height = prominent ? 40 : 30;
+  const padX = prominent ? 18 : 13;
+  ctx.font = `bold ${fontSize}px sans-serif`;
+  const w = ctx.measureText(label).width + padX * 2;
   if (filled) {
     ctx.fillStyle = color;
-    roundRect(ctx, x, y, w, 32, 16);
+    roundRect(ctx, x, y, w, height, height / 2);
     ctx.fill();
     ctx.fillStyle = '#0d1117';
   } else {
     ctx.strokeStyle = color;
-    ctx.lineWidth = 2;
-    roundRect(ctx, x, y, w, 32, 16);
+    ctx.lineWidth = 1.5;
+    roundRect(ctx, x, y, w, height, height / 2);
     ctx.stroke();
     ctx.fillStyle = color;
   }
-  ctx.fillText(label, x + 13, y + 23);
+  ctx.fillText(label, x + padX, y + height / 2 + fontSize * 0.36);
   return w;
 }
 
@@ -79,12 +87,48 @@ function roundRect(
   ctx.closePath();
 }
 
-function eventHeight(event: EvidenceEvent): number {
-  if (event.kind === 'analytics' && event.params && Object.keys(event.params).length > 0) {
-    const rows = Math.ceil(Object.keys(event.params).length / 2);
-    return 64 + rows * 46 + 18;
+/** Params beyond this stay in the JSON sidecar/viewer; the video card
+ * would otherwise grow taller than the whole timeline area. */
+export const MAX_VIDEO_PARAMS = 16;
+
+/**
+ * Truncate to a pixel width with the ctx font already set. Binary search
+ * over code points: the previous char-by-char loop was O(n^2) in
+ * measureText and ran every animation frame, so one very long param
+ * value could stall the recording; slicing by UTF-16 units also split
+ * emoji surrogate pairs.
+ */
+export function truncateToWidth(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+): string {
+  const clean = String(text).replace(/\s+/g, ' ');
+  if (maxWidth <= 0) return '…';
+  if (ctx.measureText(clean).width <= maxWidth) return clean;
+  const chars = Array.from(clean.slice(0, 400));
+  let lo = 0;
+  let hi = chars.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (ctx.measureText(`${chars.slice(0, mid).join('')}…`).width <= maxWidth) lo = mid;
+    else hi = mid - 1;
   }
-  return event.kind === 'endpoint' ? 108 : event.subtitle ? 108 : 80;
+  return `${chars.slice(0, lo).join('')}…`;
+}
+
+export function evidenceEventHeight(event: EvidenceEvent): number {
+  if (event.kind === 'analytics' && event.params && Object.keys(event.params).length > 0) {
+    const shown = Math.min(Object.keys(event.params).length, MAX_VIDEO_PARAMS);
+    const rows = Math.ceil(shown / 2);
+    const overflowRow = Object.keys(event.params).length > MAX_VIDEO_PARAMS ? 44 : 0;
+    return 76 + rows * 50 + overflowRow + 16;
+  }
+  return event.kind === 'endpoint' ? 122 : event.subtitle ? 122 : 92;
+}
+
+function eventHeight(event: EvidenceEvent): number {
+  return evidenceEventHeight(event);
 }
 
 function drawEvent(
@@ -98,7 +142,7 @@ function drawEvent(
   pt: boolean,
 ): number {
   const height = eventHeight(event);
-  const color = KIND_COLORS[event.kind];
+  const color = KIND_COLORS[event.kind] ?? MUTED;
   // Timeline geometry: timestamp | rail+node | card.
   const railX = x + 138;
   const cardX = x + 178;
@@ -107,17 +151,17 @@ function drawEvent(
   ctx.globalAlpha = alpha;
 
   // Card with kind tint + colored left border; latest pops more.
-  ctx.fillStyle = highlighted ? '#262d38' : KIND_TINTS[event.kind];
+  ctx.fillStyle = highlighted ? 'rgba(230,237,243,0.055)' : (KIND_TINTS[event.kind] ?? 'rgba(139,148,158,0.045)');
   roundRect(ctx, cardX, y - 12, cardWidth, height, 16);
   ctx.fill();
   if (highlighted) {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = `${color}55`;
+    ctx.lineWidth = 1.5;
     roundRect(ctx, cardX, y - 12, cardWidth, height, 16);
     ctx.stroke();
   }
   ctx.fillStyle = color;
-  roundRect(ctx, cardX, y - 12, 8, height, 4);
+  roundRect(ctx, cardX, y - 12, 6, height, 3);
   ctx.fill();
 
   // Timestamp left of the rail.
@@ -140,35 +184,30 @@ function drawEvent(
   ctx.beginPath();
   ctx.arc(railX, y + 26, 4.5, 0, Math.PI * 2);
   ctx.fill();
-  // Connector from node to card.
-  ctx.strokeStyle = `${color}88`;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(railX + 12, y + 26);
-  ctx.lineTo(cardX, y + 26);
-  ctx.stroke();
 
-  const textX = cardX + 28;
+  const textX = cardX + 34;
   const badgeLabel = event.kind === 'analytics' ? 'ANALYTICS'
     : event.kind === 'endpoint' ? 'ENDPOINT'
       : event.kind === 'error' ? (pt ? 'ERRO' : 'ERROR')
         : 'DEEP LINK';
-  const badgeWidth = drawPill(ctx, badgeLabel, textX, y + 2, color);
+  const badgeWidth = drawPill(ctx, badgeLabel, textX, y, color, true, true);
 
   if (event.kind === 'endpoint') {
     // Method pill + mono path + colored status: unmistakably a network call.
     const method = (event.method ?? event.title.split(' ')[0] ?? '').toUpperCase();
     const path = event.path ?? event.title.replace(/^\S+\s+/, '').replace(/\s*→.*$/, '');
-    let cursor = textX + badgeWidth + 16;
+    let cursor = textX + badgeWidth + 22;
     if (method) {
-      cursor += drawPill(ctx, method, cursor, y + 2, METHOD_COLORS[method] ?? '#8b949e') + 16;
+      cursor += drawPill(ctx, method, cursor, y + 5, METHOD_COLORS[method] ?? '#8b949e') + 18;
     }
     ctx.fillStyle = TEXT;
     ctx.font = 'bold 33px monospace';
-    const shownPath = path.length > 34 ? `${path.slice(0, 33)}…` : path;
+    // Reserve room for the status so a long path cannot push it off-card.
+    const statusReserve = event.status != null ? 150 : 0;
+    const shownPath = truncateToWidth(ctx, path, cardX + cardWidth - 24 - cursor - statusReserve);
     ctx.fillText(shownPath, cursor, y + 34);
     cursor += ctx.measureText(shownPath).width + 18;
-    if (event.status) {
+    if (event.status != null) {
       ctx.fillStyle = statusColor(event.status);
       ctx.font = 'bold 33px monospace';
       ctx.fillText(`→ ${event.status}`, cursor, y + 34);
@@ -178,78 +217,77 @@ function drawEvent(
     const mockLabel = event.mocked === 'both' ? 'MOCK REQUEST + RESPONSE'
       : event.mocked === 'request' ? 'MOCK REQUEST ↑'
         : event.mocked === 'response' ? 'MOCK RESPONSE ↓' : 'FORWARD';
-    subX += drawPill(ctx, mockLabel, subX, y + 50, event.mocked ? '#3fb950' : '#8b949e', false) + 16;
+    subX += drawPill(ctx, mockLabel, subX, y + 58, event.mocked ? '#3fb950' : '#8b949e', false) + 16;
     if (event.durationMs != null) {
-      ctx.fillStyle = '#c9d4e0';
-      ctx.font = '25px sans-serif';
-      ctx.fillText(`${event.durationMs}ms`, subX, y + 74);
+      ctx.fillStyle = MUTED;
+      ctx.font = '22px sans-serif';
+      ctx.fillText(`${event.durationMs}ms`, subX, y + 81);
     }
   } else if (event.kind === 'analytics') {
-    // Bar-chart icon + event name + source, params chips below.
-    const iconX = textX + badgeWidth + 18;
-    ctx.fillStyle = color;
-    [14, 24, 36].forEach((h, i) => {
-      roundRect(ctx, iconX + i * 14, y + 36 - h, 10, h, 3);
-      ctx.fill();
-    });
-    const titleX = iconX + 56;
+    // Tag + event name + quiet source; borderless params below. No icon:
+    // the tag already says what this is.
+    const titleX = textX + badgeWidth + 22;
     ctx.fillStyle = TEXT;
     ctx.font = 'bold 34px sans-serif';
-    const title = event.title.length > 40 ? `${event.title.slice(0, 39)}…` : event.title;
+    const sourceReserve = event.source ? 170 : 0;
+    const title = truncateToWidth(ctx, event.title, cardX + cardWidth - 24 - titleX - sourceReserve);
     ctx.fillText(title, titleX, y + 34);
     if (event.source) {
       const titleWidth = ctx.measureText(title).width;
-      ctx.fillStyle = color;
-      ctx.font = 'bold 24px sans-serif';
-      ctx.fillText(event.source, titleX + titleWidth + 16, y + 34);
+      ctx.fillStyle = MUTED;
+      ctx.font = '21px sans-serif';
+      const source = truncateToWidth(ctx, event.source, cardX + cardWidth - 24 - (titleX + titleWidth + 16));
+      ctx.fillText(source, titleX + titleWidth + 16, y + 34);
     }
     if (event.params && Object.keys(event.params).length > 0) {
-      const entries = Object.entries(event.params);
-      const colWidth = (cardWidth - 56) / 2;
+      const allEntries = Object.entries(event.params);
+      const entries = allEntries.slice(0, MAX_VIDEO_PARAMS);
+      // Clean two-column key/value text, no chip borders: key muted on the
+      // left of its column, value bright bold mono right-aligned, generous
+      // gutter between columns so pairs stay item-by-item readable.
+      const colGap = 72;
+      const colWidth = (cardWidth - 68 - colGap) / 2;
       entries.forEach(([key, value], index) => {
-        const cx = textX + (index % 2) * colWidth;
-        const cy = y + 56 + Math.floor(index / 2) * 46;
-        ctx.strokeStyle = 'rgba(192,132,252,0.55)';
-        ctx.lineWidth = 2;
-        roundRect(ctx, cx - 14, cy - 6, colWidth - 40, 42, 12);
-        ctx.stroke();
-        ctx.font = 'bold 25px monospace';
-        const maxValueWidth = colWidth - 90;
-        let shownValue = value;
-        while (shownValue.length > 1 && ctx.measureText(shownValue).width > maxValueWidth) {
-          shownValue = `${shownValue.slice(0, -2)}…`;
-        }
+        const cx = textX + (index % 2) * (colWidth + colGap);
+        const baseline = y + 92 + Math.floor(index / 2) * 50;
+        ctx.font = 'bold 24px monospace';
+        const shownValue = truncateToWidth(ctx, String(value), colWidth * 0.55);
         const valueWidth = ctx.measureText(shownValue).width;
-        ctx.font = '25px monospace';
-        ctx.fillStyle = '#aeb9c6';
-        let shownKey = key;
-        const maxKeyWidth = colWidth - 74 - valueWidth - 24;
-        while (shownKey.length > 1 && ctx.measureText(shownKey).width > maxKeyWidth) {
-          shownKey = `${shownKey.slice(0, -2)}…`;
-        }
-        ctx.fillText(shownKey, cx, cy + 24);
-        ctx.font = 'bold 25px monospace';
+        ctx.font = '23px monospace';
+        ctx.fillStyle = '#9aa7b4';
+        const shownKey = truncateToWidth(ctx, key, colWidth - valueWidth - 28);
+        ctx.fillText(shownKey, cx, baseline);
+        ctx.font = 'bold 24px monospace';
         ctx.fillStyle = '#ffffff';
-        ctx.fillText(shownValue, cx + colWidth - 74 - valueWidth, cy + 24);
+        ctx.fillText(shownValue, cx + colWidth - valueWidth, baseline);
       });
+      if (allEntries.length > MAX_VIDEO_PARAMS) {
+        const rows = Math.ceil(entries.length / 2);
+        ctx.fillStyle = MUTED;
+        ctx.font = '23px sans-serif';
+        const extra = allEntries.length - MAX_VIDEO_PARAMS;
+        ctx.fillText(
+          pt ? `+${extra} parâmetros no JSON da evidência` : `+${extra} params in the evidence JSON`,
+          textX,
+          y + 92 + rows * 50 - 6,
+        );
+      }
     }
   } else {
     ctx.fillStyle = TEXT;
     ctx.font = 'bold 34px sans-serif';
-    const title = event.title.length > 44 ? `${event.title.slice(0, 43)}…` : event.title;
-    ctx.fillText(title, textX + badgeWidth + 18, y + 34);
+    const title = truncateToWidth(ctx, event.title, cardX + cardWidth - 24 - (textX + badgeWidth + 22));
+    ctx.fillText(title, textX + badgeWidth + 22, y + 34);
     if (event.subtitle) {
-      ctx.fillStyle = '#c9d4e0';
-      ctx.font = '25px sans-serif';
-      const subtitle = event.subtitle.length > 72
-        ? `${event.subtitle.slice(0, 71)}…`
-        : event.subtitle;
-      ctx.fillText(subtitle, textX, y + 78);
+      ctx.fillStyle = '#aeb9c6';
+      ctx.font = '24px sans-serif';
+      const subtitle = truncateToWidth(ctx, event.subtitle, cardWidth - 68);
+      ctx.fillText(subtitle, textX, y + 84);
     }
   }
 
   ctx.restore();
-  return height + 22;
+  return height + 30;
 }
 
 export interface EvidenceFrameState {
@@ -288,7 +326,8 @@ export function drawEvidenceFrame(
   ctx.fillStyle = '#000000';
   ctx.fillRect(dx, dy, dw, dh);
   if (deviceCanvas.width > 0 && deviceCanvas.height > 0) {
-    const scale = Math.max(dw / deviceCanvas.width, dh / deviceCanvas.height);
+    // Fit, never crop: a landscape/rotated device must stay fully visible.
+    const scale = Math.min(dw / deviceCanvas.width, dh / deviceCanvas.height);
     const w = deviceCanvas.width * scale;
     const h = deviceCanvas.height * scale;
     ctx.drawImage(deviceCanvas, dx + (dw - w) / 2, dy + (dh - h) / 2, w, h);
@@ -325,8 +364,8 @@ export function drawEvidenceFrame(
   // Timeline: latest events anchored to the bottom, older fading upward.
   const timelineWidth = EVIDENCE_WIDTH - 70 - tx;
   const bottom = EVIDENCE_HEIGHT - 110;
-  const allEvents = state.visibleEvents;
-  const allHeights = allEvents.map((e) => eventHeight(e) + 22);
+  const allEvents = state.visibleEvents.slice(-40);
+  const allHeights = allEvents.map((e) => eventHeight(e) + 30);
   // Keep only the latest events that fit; they anchor to the bottom.
   let startIndex = allEvents.length;
   let totalHeight = 0;

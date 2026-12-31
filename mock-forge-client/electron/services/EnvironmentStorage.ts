@@ -8,6 +8,7 @@ import { prepareEnvironment } from '../../shared/upstreamUtils';
 
 const MOCKFORGE_DIR = join(homedir(), '.mockforge');
 const ENVIRONMENTS_DIR = join(MOCKFORGE_DIR, 'environments');
+const STATE_PATH = join(MOCKFORGE_DIR, 'state.json');
 
 export class EnvironmentStorage {
   constructor() {
@@ -23,19 +24,48 @@ export class EnvironmentStorage {
     return join(ENVIRONMENTS_DIR, `${id}.json`);
   }
 
+  /**
+   * Parse + validate one environment file. A corrupted or hand-edited
+   * file (invalid JSON, routes not an array, missing id/name) must not
+   * take the whole app down at startup — skip it and keep the rest.
+   */
+  private readEnvironment(path: string): Environment | null {
+    try {
+      const parsed = JSON.parse(readFileSync(path, 'utf-8')) as Partial<Environment>;
+      if (!parsed || typeof parsed !== 'object') return null;
+      if (typeof parsed.id !== 'string' || !parsed.id) return null;
+      if (typeof parsed.name !== 'string' || !parsed.name) return null;
+      const env: Environment = {
+        ...parsed,
+        id: parsed.id,
+        name: parsed.name,
+        port: typeof parsed.port === 'number' && parsed.port > 0 ? parsed.port : DEFAULT_PORT,
+        routes: Array.isArray(parsed.routes)
+          ? parsed.routes.filter((route) => (
+            !!route && typeof route === 'object'
+            && typeof route.method === 'string'
+            && typeof route.path === 'string'
+          ))
+          : [],
+      };
+      return prepareEnvironment(env);
+    } catch {
+      return null;
+    }
+  }
+
   list(): Environment[] {
     this.ensureDirs();
     const files = readdirSync(ENVIRONMENTS_DIR).filter((f) => f.endsWith('.json'));
-    return files.map((f) => {
-      const content = readFileSync(join(ENVIRONMENTS_DIR, f), 'utf-8');
-      return prepareEnvironment(JSON.parse(content) as Environment);
-    });
+    return files
+      .map((f) => this.readEnvironment(join(ENVIRONMENTS_DIR, f)))
+      .filter((env): env is Environment => env !== null);
   }
 
   get(id: string): Environment | null {
     const path = this.envPath(id);
     if (!existsSync(path)) return null;
-    return prepareEnvironment(JSON.parse(readFileSync(path, 'utf-8')) as Environment);
+    return this.readEnvironment(path);
   }
 
   save(env: Environment): void {
@@ -85,8 +115,15 @@ export class EnvironmentStorage {
   importEnv(sourcePath: string): Environment | null {
     try {
       const content = readFileSync(sourcePath, 'utf-8');
-      const env = JSON.parse(content) as Environment;
-      env.id = randomUUID();
+      const parsed = JSON.parse(content) as Partial<Environment>;
+      if (!parsed || typeof parsed !== 'object' || typeof parsed.name !== 'string') return null;
+      const env: Environment = {
+        ...parsed,
+        id: randomUUID(),
+        name: parsed.name,
+        port: typeof parsed.port === 'number' && parsed.port > 0 ? parsed.port : DEFAULT_PORT,
+        routes: Array.isArray(parsed.routes) ? parsed.routes : [],
+      };
       this.save(env);
       return env;
     } catch {
@@ -94,8 +131,30 @@ export class EnvironmentStorage {
     }
   }
 
+  /** Remember the active environment across restarts. */
+  setCurrentId(id: string): void {
+    try {
+      this.ensureDirs();
+      writeFileSync(STATE_PATH, JSON.stringify({ currentEnvironmentId: id }), 'utf-8');
+    } catch {
+      // best-effort: falling back to the first environment is acceptable
+    }
+  }
+
+  private getCurrentId(): string | null {
+    try {
+      const parsed = JSON.parse(readFileSync(STATE_PATH, 'utf-8')) as { currentEnvironmentId?: unknown };
+      return typeof parsed.currentEnvironmentId === 'string' ? parsed.currentEnvironmentId : null;
+    } catch {
+      return null;
+    }
+  }
+
   getDefaultEnvironment(): Environment {
     const envs = this.list();
+    const currentId = this.getCurrentId();
+    const current = currentId ? envs.find((env) => env.id === currentId) : undefined;
+    if (current) return current;
     if (envs.length > 0) return envs[0];
 
     return this.create('Default', DEFAULT_PORT);

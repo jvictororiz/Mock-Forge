@@ -5,6 +5,7 @@ import {
   applyHeadersOverride,
   defaultMergeHeaderFields,
   findRequestMockRoute,
+  matchesMatchRules,
   mergeValues,
   shouldProxyApplyBodyMerge,
   shouldProxyApplyBodyOverride,
@@ -160,5 +161,45 @@ describe('requestOverrideApply', () => {
     expect(findRequestMockRoute('POST', '/orders/42', routes)).toBe(routes[1]);
     expect(findRequestMockRoute('DELETE', '/users', routes)).toBeUndefined();
     expect(findRequestMockRoute('GET', '/missing', routes)).toBeUndefined();
+  });
+
+  it('selects a rule variant over the default when its rules match', () => {
+    const routes = [
+      { method: 'POST', path: '/pay', isDefault: true,
+        requestOverride: { bodyMode: 'merge' as const, mergeFields: ['tag'], body: '{"tag":"default"}' } },
+      { method: 'POST', path: '/pay',
+        rules: [{ type: 'body_field_equals' as const, key: 'kind', value: 'special' }],
+        requestOverride: { bodyMode: 'merge' as const, mergeFields: ['tag'], body: '{"tag":"ruled"}' } },
+    ];
+    expect(findRequestMockRoute('POST', '/pay', routes, { body: '{"kind":"special"}' })).toBe(routes[1]);
+    expect(findRequestMockRoute('POST', '/pay', routes, { body: '{"kind":"normal"}' })).toBe(routes[0]);
+    expect(findRequestMockRoute('POST', '/pay', routes, { body: 'not json' })).toBe(routes[0]);
+  });
+
+  it('gates the default variant by its own rules', () => {
+    const routes = [
+      { method: 'POST', path: '/pay', isDefault: true,
+        rules: [{ type: 'header_equals' as const, key: 'x-mode', value: 'on' }],
+        requestOverride: { bodyMode: 'replace' as const, body: '{}' } },
+    ];
+    expect(findRequestMockRoute('POST', '/pay', routes, { headers: { 'X-Mode': 'on' } })).toBe(routes[0]);
+    expect(findRequestMockRoute('POST', '/pay', routes, { headers: {} })).toBeUndefined();
+  });
+
+  it('matches header, query and numeric body rules', () => {
+    expect(matchesMatchRules(
+      [{ type: 'query_param_equals', key: 'mode', value: 'async' }],
+      { query: 'mode=async&x=1' },
+    )).toBe(true);
+    expect(matchesMatchRules(
+      [{ type: 'body_field_equals', key: 'amount', value: '149.9' }],
+      { body: '{"amount":149.9}' },
+    )).toBe(true);
+    expect(matchesMatchRules(
+      [{ type: 'body_field_equals', key: 'card.number', value: '4000' }],
+      { body: '{"card":{"number":"4000"}}' },
+    )).toBe(true);
+    expect(matchesMatchRules([], {})).toBe(true);
+    expect(matchesMatchRules(undefined, {})).toBe(true);
   });
 });

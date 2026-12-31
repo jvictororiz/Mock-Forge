@@ -16,17 +16,17 @@ const KIND_COLORS: Record<EvidenceEvent['kind'], string> = {
   deeplink: '#ffb86b',
 };
 const KIND_TINTS: Record<EvidenceEvent['kind'], string> = {
-  analytics: 'rgba(192,132,252,0.10)',
-  endpoint: 'rgba(77,163,255,0.09)',
-  error: 'rgba(255,107,100,0.10)',
-  deeplink: 'rgba(255,184,107,0.10)',
+  analytics: 'rgba(192,132,252,0.045)',
+  endpoint: 'rgba(77,163,255,0.04)',
+  error: 'rgba(255,107,100,0.045)',
+  deeplink: 'rgba(255,184,107,0.045)',
 };
 const METHOD_COLORS: Record<string, string> = {
   GET: '#4da3ff', POST: '#3fb950', PUT: '#ffb86b', PATCH: '#ffb86b', DELETE: '#ff6b64',
 };
 
 function statusColor(status?: number): string {
-  if (!status) return 'inherit';
+  if (status == null || status === 0) return '#ff6b64';
   if (status < 300) return '#3fb950';
   if (status < 400) return '#4da3ff';
   if (status < 500) return '#ffb86b';
@@ -50,7 +50,7 @@ function TimelineList({ events, unmatched, onlyHereLabel }: {
     <div style={styles.timeline}>
       {events.map((event) => {
         const isUnmatched = unmatched?.has(event.id);
-        const color = KIND_COLORS[event.kind];
+        const color = KIND_COLORS[event.kind] ?? '#8b949e';
         return (
           <div key={event.id} style={styles.eventRow}>
             <span style={styles.eventTime}>{formatRelativeTime(event.atMs)}</span>
@@ -59,8 +59,8 @@ function TimelineList({ events, unmatched, onlyHereLabel }: {
             </span>
             <div style={{
               ...styles.eventBody,
-              background: KIND_TINTS[event.kind],
-              borderLeft: `4px solid ${color}`,
+              background: KIND_TINTS[event.kind] ?? 'rgba(139,148,158,0.10)',
+              borderLeft: `3px solid ${color}`,
               ...(isUnmatched ? styles.eventUnmatched : {}),
             }}>
               <div style={styles.eventTitle}>
@@ -71,7 +71,7 @@ function TimelineList({ events, unmatched, onlyHereLabel }: {
                       {event.method.toUpperCase()}
                     </span>
                     <span style={styles.eventPath}>{event.path ?? event.title}</span>
-                    {event.status ? (
+                    {event.status != null ? (
                       <span style={{ ...styles.eventStatus, color: statusColor(event.status) }}>→ {event.status}</span>
                     ) : null}
                   </>
@@ -83,11 +83,11 @@ function TimelineList({ events, unmatched, onlyHereLabel }: {
               </div>
               {event.subtitle ? <div style={styles.eventSubtitle}>{event.subtitle}</div> : null}
               {event.params && Object.keys(event.params).length > 0 ? (
-                <div style={styles.chips}>
+                <div style={styles.params}>
                   {Object.entries(event.params).map(([key, value]) => (
-                    <span key={key} style={styles.chip}>
-                      <span style={styles.chipKey}>{key}</span>
-                      <span style={styles.chipValue}>{value}</span>
+                    <span key={key} style={styles.param}>
+                      <span style={styles.paramKey}>{key}</span>
+                      <span style={styles.paramValue}>{String(value)}</span>
                     </span>
                   ))}
                 </div>
@@ -151,10 +151,17 @@ export function EvidencesView() {
 
   const openCompare = async () => {
     if (compareIds.length !== 2) return;
-    const records = await Promise.all(compareIds.map((id) => window.mockforge.evidences.get(id)));
-    if (records[0] && records[1]) {
-      setCompareRecords(records as EvidenceRecord[]);
-      setSelected(null);
+    try {
+      const records = await Promise.all(compareIds.map((id) => window.mockforge.evidences.get(id)));
+      if (records[0] && records[1]) {
+        setCompareRecords(records as EvidenceRecord[]);
+        setSelected(null);
+      } else {
+        showToast(t.evidences.notFound, 'error');
+        void refresh();
+      }
+    } catch {
+      showToast(t.evidences.notFound, 'error');
     }
   };
 
@@ -174,15 +181,37 @@ export function EvidencesView() {
 
   const handleDelete = async (id: string) => {
     if (!confirm(t.evidences.deleteConfirm)) return;
-    await window.mockforge.evidences.delete(id);
+    try {
+      await window.mockforge.evidences.delete(id);
+    } catch {
+      showToast(t.evidences.notFound, 'error');
+    }
     if (selected?.meta.id === id) setSelected(null);
+    setCompareRecords((prev) => (prev?.some((r) => r.meta.id === id) ? null : prev));
     setCompareIds((prev) => prev.filter((x) => x !== id));
     void refresh();
   };
 
   const handleExport = async (id: string) => {
-    const result = await window.mockforge.evidences.export(id);
-    if (!result.success && !result.canceled && result.error) showToast(result.error, 'error');
+    try {
+      const result = await window.mockforge.evidences.export(id);
+      if (!result.success && !result.canceled && result.error) showToast(result.error, 'error');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : t.evidences.notFound, 'error');
+    }
+  };
+
+  const openSelected = async (id: string) => {
+    try {
+      const record = await window.mockforge.evidences.get(id);
+      if (record) setSelected(record);
+      else {
+        showToast(t.evidences.notFound, 'error');
+        void refresh();
+      }
+    } catch {
+      showToast(t.evidences.notFound, 'error');
+    }
   };
 
   if (compareRecords && comparison) {
@@ -264,7 +293,7 @@ export function EvidencesView() {
                   <button
                     type="button"
                     style={styles.secondaryBtn}
-                    onClick={() => void window.mockforge.evidences.get(meta.id).then(setSelected)}
+                    onClick={() => void openSelected(meta.id)}
                   >
                     ▶
                   </button>
@@ -310,23 +339,25 @@ const styles: Record<string, React.CSSProperties> = {
   playerColumn: { display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 },
   playerName: { fontWeight: 700, wordBreak: 'break-all' },
   video: { width: '100%', aspectRatio: '16/9', background: '#000', borderRadius: 10 },
-  timeline: { display: 'flex', flexDirection: 'column', gap: 8, position: 'relative' },
+  timeline: { display: 'flex', flexDirection: 'column', gap: 14, position: 'relative' },
   eventRow: { display: 'flex', gap: 10, alignItems: 'stretch' },
   railCell: { position: 'relative', width: 18, flexShrink: 0, display: 'flex', justifyContent: 'center', background: 'linear-gradient(rgba(139,148,158,0.35), rgba(192,132,252,0.7)) center / 3px 100% no-repeat' },
   eventUnmatched: { background: 'rgba(255,166,87,0.12)', outline: '1px solid rgba(255,166,87,0.45)' },
   eventTime: { fontVariantNumeric: 'tabular-nums', opacity: 0.65, fontSize: 13, paddingTop: 2 },
   eventDot: { width: 12, height: 12, borderRadius: '50%', marginTop: 14, flexShrink: 0, zIndex: 1 },
-  eventBody: { minWidth: 0, flex: 1, padding: '8px 12px', borderRadius: 10 },
-  kindBadge: { color: '#0d1117', fontSize: 10.5, fontWeight: 800, letterSpacing: 0.6, borderRadius: 999, padding: '2px 9px', marginRight: 8, verticalAlign: 2 },
-  methodBadge: { color: '#0d1117', fontSize: 11, fontWeight: 800, borderRadius: 999, padding: '2px 9px', marginRight: 8, verticalAlign: 2 },
+  eventBody: { minWidth: 0, flex: 1, padding: '12px 16px', borderRadius: 10 },
+  kindBadge: { color: '#0d1117', fontSize: 12, fontWeight: 800, letterSpacing: 0.8, borderRadius: 999, padding: '3px 11px', marginRight: 10, verticalAlign: 2 },
+  methodBadge: { color: '#0d1117', fontSize: 10.5, fontWeight: 800, borderRadius: 999, padding: '2px 8px', marginRight: 8, verticalAlign: 2 },
   eventPath: { fontFamily: 'monospace', fontSize: 14 },
   eventStatus: { fontFamily: 'monospace', fontWeight: 800, marginLeft: 8 },
   eventTitle: { fontWeight: 600, fontSize: 14, wordBreak: 'break-word' },
-  eventSource: { color: '#a371f7', fontWeight: 500, fontSize: 12 },
+  eventSource: { opacity: 0.55, fontWeight: 400, fontSize: 11.5 },
   onlyHere: { color: '#ffa657', fontSize: 12, fontWeight: 700 },
-  eventSubtitle: { fontSize: 13, opacity: 0.75 },
-  chips: { display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 },
-  chip: { display: 'inline-flex', gap: 8, alignItems: 'baseline', border: '1px solid rgba(192,132,252,0.55)', borderRadius: 999, padding: '2px 10px', fontFamily: 'monospace', fontSize: 12.5 },
-  chipKey: { opacity: 0.65 },
-  chipValue: { fontWeight: 700 },
+  eventSubtitle: { fontSize: 13, opacity: 0.65, marginTop: 5 },
+  // Borderless two-column key/value params, matching the video composer:
+  // muted key left, bright bold mono value right, wide column gutter.
+  params: { display: 'grid', gridTemplateColumns: '1fr 1fr', columnGap: 44, rowGap: 7, marginTop: 10 },
+  param: { display: 'flex', justifyContent: 'space-between', gap: 16, alignItems: 'baseline', fontFamily: 'monospace', fontSize: 12.5, minWidth: 0 },
+  paramKey: { opacity: 0.6, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  paramValue: { fontWeight: 700, textAlign: 'right', wordBreak: 'break-word' },
 };

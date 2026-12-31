@@ -22,11 +22,15 @@ function parseNameFromLine(line: string): string | undefined {
   return product;
 }
 
-function adbExecOptions(): { encoding: 'utf-8'; stdio: 'pipe'; env: NodeJS.ProcessEnv } {
-  return { encoding: 'utf-8', stdio: 'pipe', env: getShellEnv() };
+function adbExecOptions(): { encoding: 'utf-8'; stdio: 'pipe'; env: NodeJS.ProcessEnv; timeout: number } {
+  return { encoding: 'utf-8', stdio: 'pipe', env: getShellEnv(), timeout: 3000 };
 }
 
+const deviceNameCache = new Map<string, string>();
+
 function fetchDeviceName(deviceId: string): string | undefined {
+  const cached = deviceNameCache.get(deviceId);
+  if (cached) return cached;
   try {
     const adb = getAdbCommand();
     const manufacturer = execFileSync(
@@ -41,12 +45,11 @@ function fetchDeviceName(deviceId: string): string | undefined {
       adbExecOptions(),
     ).trim();
 
-    if (manufacturer && model) {
-      const brand = manufacturer.charAt(0).toUpperCase() + manufacturer.slice(1);
-      return `${brand} ${model}`;
-    }
-
-    return model || undefined;
+    const name = manufacturer && model
+      ? `${manufacturer.charAt(0).toUpperCase() + manufacturer.slice(1)} ${model}`
+      : model || undefined;
+    if (name) deviceNameCache.set(deviceId, name);
+    return name;
   } catch {
     return undefined;
   }

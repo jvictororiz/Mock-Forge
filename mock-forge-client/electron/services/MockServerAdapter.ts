@@ -73,13 +73,29 @@ function buildHttpRequest(route: Route, matchRules?: MatchRule[]): Record<string
             [rule.key]: [rule.value],
           };
           break;
-        case 'body_field_equals':
+        case 'body_field_equals': {
+          // Keys are dotted paths ("card.number") and must become nested
+          // objects; a literal "card.number" key never matches a real
+          // nested JSON body. Merge so several body rules coexist.
+          const existing = (httpRequest.body as { json?: Record<string, unknown> } | undefined)?.json ?? {};
+          const json: Record<string, unknown> = { ...existing };
+          const parts = rule.key.split('.').filter(Boolean);
+          let cursor: Record<string, unknown> = json;
+          for (const part of parts.slice(0, -1)) {
+            const next = cursor[part];
+            cursor[part] = next && typeof next === 'object' && !Array.isArray(next)
+              ? { ...(next as Record<string, unknown>) }
+              : {};
+            cursor = cursor[part] as Record<string, unknown>;
+          }
+          if (parts.length > 0) cursor[parts[parts.length - 1]] = rule.value;
           httpRequest.body = {
             type: 'JSON',
-            json: { [rule.key]: rule.value },
+            json,
             matchType: 'ONLY_MATCHING_FIELDS',
           };
           break;
+        }
         case 'query_param_equals':
           httpRequest.queryStringParameters = {
             ...(httpRequest.queryStringParameters as Record<string, unknown> || {}),
@@ -347,29 +363,60 @@ export function routeToExpectations(
     || endpointHasActiveResponseMock(routes, normalized.method, normalized.path, normalized.id);
 
   if (hasResponseMock) {
-    const responseAction = buildResponseAction(activeResponse);
-    expectations.push({
-      id: `${normalized.id}-response`,
-      priority,
-      httpRequest: buildHttpRequest(normalized, activeResponse.rules),
-      ...responseAction,
-      times: { unlimited: true },
-    });
+    // Register the active variant plus every other variant that carries
+    // match rules: a rule variant (e.g. "card declined when
+    // card.number=4000…0002") must be able to win on its own, otherwise
+    // its rules are dead configuration. Rule variants get higher
+    // priority so MockServer tries them before the default response.
+    const variants = (normalized.responses ?? []).filter(
+      (response) => response.id === activeResponse.id || (response.rules?.length ?? 0) > 0,
+    );
+    for (const variant of variants) {
+      const isActive = variant.id === activeResponse.id;
+      expectations.push({
+        id: isActive ? `${normalized.id}-response` : `${normalized.id}-response-${variant.id}`,
+        priority: priority + (variant.rules?.length ? 10 : 0),
+        httpRequest: buildHttpRequest(normalized, variant.rules),
+        ...buildResponseAction(variant),
+        times: { unlimited: true },
+      });
+    }
   }
 
-  // Request overrides are applied in the TCP proxy. Only register a forward
-  // expectation when the endpoint has no response mock (same route or sibling).
+  // Request overrides are applied in the TCP proxy, which selects the
+  // variant by its match rules against the pristine request. Only register
+  // forward expectations when the endpoint has no response mock (same route
+  // or sibling): one per variant (default + rule variants, mirroring
+  // responses) so the marker headers reflect the applied variant, plus a
+  // plain-forward fallback for when no variant's rules match.
   if (hasRequestMock && !responseMockedOnEndpoint) {
     const upstream = normalized.upstream || envUpstream;
     if (upstream) {
+      const variants = (normalized.requestOverrides ?? []).filter(
+        (override) => override.id === activeRequest.id || (override.rules?.length ?? 0) > 0,
+      );
+      for (const variant of variants) {
+        const isActive = variant.id === activeRequest.id;
+        expectations.push({
+          id: isActive ? `${normalized.id}-request` : `${normalized.id}-request-${variant.id}`,
+          priority: priority + (variant.rules?.length ? 10 : 0),
+          httpRequest: buildHttpRequest(normalized, variant.rules),
+          httpOverrideForwardedRequest: buildHttpOverrideForwardedRequest(
+            toRequestOverrideFields(variant),
+            upstream,
+          ),
+          times: { unlimited: true },
+        });
+      }
       expectations.push({
-        id: `${normalized.id}-request`,
-        priority,
-        httpRequest: buildHttpRequest(normalized, activeRequest.rules),
-        httpOverrideForwardedRequest: buildHttpOverrideForwardedRequest(
-          toRequestOverrideFields(activeRequest),
-          upstream,
-        ),
+        id: `${normalized.id}-request-forward`,
+        priority: priority - 10,
+        httpRequest: buildHttpRequest(normalized),
+        httpForward: {
+          host: upstream.host,
+          port: upstream.port,
+          scheme: upstream.scheme,
+        },
         times: { unlimited: true },
       });
     }
@@ -416,11 +463,21 @@ export function environmentToProxyRequestMocks(env: Environment): ProxyRequestMo
     const activeRequest = getActiveRequestOverride(normalized);
     if (!activeRequest) continue;
 
-    mocks.push({
-      method: normalized.method,
-      path: normalized.path,
-      requestOverride: toRequestOverrideFields(activeRequest),
-    });
+    // Emit the default variant plus every rule-carrying variant; the proxy
+    // selects by rules against the pristine request. Emitting only the
+    // active variant made rule variants dead configuration.
+    const variants = (normalized.requestOverrides ?? []).filter(
+      (override) => override.id === activeRequest.id || (override.rules?.length ?? 0) > 0,
+    );
+    for (const variant of variants) {
+      mocks.push({
+        method: normalized.method,
+        path: normalized.path,
+        requestOverride: toRequestOverrideFields(variant),
+        rules: variant.rules,
+        isDefault: variant.id === activeRequest.id,
+      });
+    }
   }
 
   return mocks;

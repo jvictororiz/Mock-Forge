@@ -1,11 +1,15 @@
-import type { RequestOverride } from './types';
+import type { MatchRule, RequestOverride } from './types';
 import { matchesRoutePath } from './routePathMatch';
-import { parseJsonBody, applyMergeFields } from './jsonMergeUtils';
+import { parseJsonBody, applyMergeFields, getValueAtPath } from './jsonMergeUtils';
 
 export interface ProxyRequestMockRoute {
   method: string;
   path: string;
   requestOverride: RequestOverride;
+  /** Variant match rules; absent/empty means the variant always applies. */
+  rules?: MatchRule[];
+  /** The route's default variant, used when no rule variant matches. */
+  isDefault?: boolean;
 }
 
 const MERGE_HEADER_CANDIDATES = [
@@ -151,18 +155,71 @@ export function shouldProxyApplyRequestOverride(requestOverride?: RequestOverrid
     || shouldProxyApplyHeadersOverride(requestOverride);
 }
 
+/**
+ * True when every rule matches the pristine incoming request. Rule values
+ * are strings (as entered in the UI); body values compare stringified so a
+ * rule on a numeric/boolean field ("149.9", "true") still matches.
+ */
+export function matchesMatchRules(
+  rules: MatchRule[] | undefined,
+  request: { headers?: Record<string, string>; query?: string; body?: string },
+): boolean {
+  if (!rules?.length) return true;
+  const headers = request.headers ?? {};
+  const headerByLower = new Map(
+    Object.entries(headers).map(([key, value]) => [key.toLowerCase(), value]),
+  );
+  const query = new URLSearchParams(request.query ?? '');
+  let parsedBody: unknown;
+  let bodyParsed = false;
+
+  return rules.every((rule) => {
+    if (rule.type === 'header_equals') {
+      return headerByLower.get(rule.key.toLowerCase()) === rule.value;
+    }
+    if (rule.type === 'query_param_equals') {
+      return query.get(rule.key) === rule.value;
+    }
+    if (rule.type === 'body_field_equals') {
+      if (!bodyParsed) {
+        parsedBody = parseJsonBody(request.body);
+        bodyParsed = true;
+      }
+      if (parsedBody === null || typeof parsedBody !== 'object') return false;
+      const actual = getValueAtPath(parsedBody, rule.key);
+      if (actual === undefined || actual === null || typeof actual === 'object') return false;
+      return String(actual) === rule.value;
+    }
+    return false;
+  });
+}
+
 export function findRequestMockRoute(
   method: string,
   url: string,
   routes: ProxyRequestMockRoute[],
+  request: { headers?: Record<string, string>; body?: string } = {},
 ): ProxyRequestMockRoute | undefined {
-  const requestPath = (url || '/').split('?')[0] || '/';
+  const [requestPath, query = ''] = (url || '/').split('?');
   const normalizedMethod = (method || 'GET').toUpperCase();
+  const candidates = routes.filter((route) => (
+    (route.method || 'GET').toUpperCase() === normalizedMethod
+    && matchesRoutePath(route.path, requestPath || '/')
+  ));
+  if (candidates.length === 0) return undefined;
 
-  return routes.find((route) => {
-    const routeMethod = (route.method || 'GET').toUpperCase();
-    if (routeMethod !== normalizedMethod) return false;
+  const context = { headers: request.headers, query, body: request.body };
+  // Rule variants first (most specific first, definition order breaks
+  // ties), then the default variant — gated by its own rules when it has
+  // any, so a non-matching default means "forward unmodified".
+  const ruleVariants = candidates
+    .filter((route) => (route.rules?.length ?? 0) > 0)
+    .sort((a, b) => (b.rules?.length ?? 0) - (a.rules?.length ?? 0));
+  const matched = ruleVariants.find((route) => matchesMatchRules(route.rules, context));
+  if (matched) return matched;
 
-    return matchesRoutePath(route.path, requestPath);
-  });
+  const fallback = candidates.find((route) => route.isDefault)
+    ?? candidates.find((route) => !(route.rules?.length));
+  if (fallback && matchesMatchRules(fallback.rules, context)) return fallback;
+  return undefined;
 }
