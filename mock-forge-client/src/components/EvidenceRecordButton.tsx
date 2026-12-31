@@ -15,6 +15,8 @@ import {
 import { extractAnalyticsEvent } from '../../shared/logcat';
 import { drawEvidenceFrame } from '../utils/evidenceComposer';
 import { onEvidenceDeepLink } from '../utils/evidenceBus';
+import { EvidencePreviewDialog } from './EvidencePreviewDialog';
+import type { EvidenceRecord } from '../../shared/evidence';
 import { useAppStore } from '../stores/appStore';
 import appIcon from '../assets/app-icon.png';
 
@@ -61,6 +63,7 @@ export function EvidenceRecordButton({ canvasRef, deviceId, enabled }: Props) {
   const [elapsedMs, setElapsedMs] = useState(0);
   const [eventCount, setEventCount] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [previewRecord, setPreviewRecord] = useState<EvidenceRecord | null>(null);
 
   const recorderRef = useRef<MirrorCanvasRecorder | null>(null);
   const eventsRef = useRef<EvidenceEvent[]>([]);
@@ -281,7 +284,7 @@ export function EvidenceRecordButton({ canvasRef, deviceId, enabled }: Props) {
       session?.unsubscribeAll();
       sessionRef.current = null;
       const stamp = new Date().toISOString().slice(0, 23).replace(/[:T.]/g, '-');
-      await window.mockforge.evidences.save({
+      const record = await window.mockforge.evidences.save({
         name: `evidence-${stamp}`,
         durationMs,
         deviceId: deviceId ?? null,
@@ -289,7 +292,15 @@ export function EvidenceRecordButton({ canvasRef, deviceId, enabled }: Props) {
         events: eventsRef.current,
         video: await blob.arrayBuffer(),
       });
-      showToast(t.evidences.saved, 'success');
+      // Saved to the library first; the preview dialog then offers
+      // copy / save video / save .mockforge / keep / discard. On the
+      // unmount-salvage path there is no UI left to show it in, so the
+      // evidence simply stays in the library as before.
+      if (mountedRef.current) {
+        setPreviewRecord(record);
+      } else {
+        showToast(t.evidences.saved, 'success');
+      }
     } catch {
       session?.unsubscribeAll();
       sessionRef.current = null;
@@ -398,6 +409,7 @@ export function EvidenceRecordButton({ canvasRef, deviceId, enabled }: Props) {
           </button>
         </div>
       ) : null}
+      <EvidencePreviewDialog record={previewRecord} onClose={() => setPreviewRecord(null)} />
     </span>
   );
 }

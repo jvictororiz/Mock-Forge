@@ -131,6 +131,17 @@ export default function App() {
       useAppStore.getState().setServerStatus(status);
     }, 5000);
 
+    // A .mockforge file opened via the OS is imported by the main
+    // process; surface the result wherever the user currently is.
+    const unsubscribeImported = window.mockforge.evidences.onImported((result) => {
+      const t = getTranslations(useLocaleStore.getState().locale);
+      if (result.success) {
+        showToast(t.evidences.imported(result.name ?? ''), 'success');
+      } else {
+        showToast(result.error ? `${t.evidences.importFailed}: ${result.error}` : t.evidences.importFailed, 'error');
+      }
+    });
+
     const unsubscribeStopped = window.mockforge.server.onStopped(async (data) => {
       const status = await window.mockforge.server.status();
       useAppStore.getState().setServerStatus({
@@ -147,6 +158,7 @@ export default function App() {
     return () => {
       unsubscribeEnv();
       unsubscribe();
+      unsubscribeImported();
       unsubscribeStopped();
       unsubscribeStatus();
       clearInterval(statusInterval);

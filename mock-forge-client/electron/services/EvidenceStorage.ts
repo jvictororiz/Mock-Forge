@@ -152,6 +152,39 @@ export class EvidenceStorage {
     events: EvidenceEvent[];
     video: Buffer;
   }): EvidenceRecord {
+    return this.create(input);
+  }
+
+  /**
+   * Import an evidence unpacked from a `.mockforge` file. The file comes
+   * from someone else, so nothing in it is trusted: it lands under a
+   * fresh id and goes through the same name/event sanitization as a
+   * fresh recording. Only the original creation time is preserved.
+   */
+  importRecord(record: EvidenceRecord, video: Buffer): EvidenceRecord {
+    const meta = record?.meta;
+    return this.create({
+      name: typeof meta?.name === 'string' ? meta.name : '',
+      durationMs: typeof meta?.durationMs === 'number' ? meta.durationMs : 0,
+      deviceId: typeof meta?.deviceId === 'string' ? meta.deviceId : null,
+      mimeType: typeof meta?.mimeType === 'string' ? meta.mimeType : 'video/webm',
+      events: Array.isArray(record?.events) ? record.events : [],
+      video,
+      createdAt: typeof meta?.createdAt === 'string' && !Number.isNaN(Date.parse(meta.createdAt))
+        ? meta.createdAt
+        : undefined,
+    });
+  }
+
+  private create(input: {
+    name: string;
+    durationMs: number;
+    deviceId: string | null;
+    mimeType: string;
+    events: EvidenceEvent[];
+    video: Buffer;
+    createdAt?: string;
+  }): EvidenceRecord {
     if (!input || !Buffer.isBuffer(input.video) || input.video.length === 0) {
       throw new Error('Evidence video is empty');
     }
@@ -166,7 +199,7 @@ export class EvidenceStorage {
     const meta: EvidenceMeta = {
       id,
       name: sanitizeEvidenceName(input.name, `evidence-${id.slice(0, 8)}`),
-      createdAt: new Date().toISOString(),
+      createdAt: input.createdAt ?? new Date().toISOString(),
       durationMs: Number.isFinite(input.durationMs) ? Math.max(0, input.durationMs) : 0,
       deviceId: typeof input.deviceId === 'string' ? input.deviceId : null,
       eventCount: events.length,
@@ -217,6 +250,18 @@ export class EvidenceStorage {
     if (!record) return null;
     const path = join(dir, basename(record.meta.videoFile));
     return existsSync(path) ? path : null;
+  }
+
+  /** Raw video bytes for `.mockforge` packing, or null. */
+  readVideo(id: string): Buffer | null {
+    const path = this.videoPath(id);
+    if (!path) return null;
+    try {
+      const video = readFileSync(path);
+      return video.length > 0 ? video : null;
+    } catch {
+      return null;
+    }
   }
 }
 

@@ -1,8 +1,8 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, net, protocol, screen, shell } from 'electron';
 import type { MenuItemConstructorOptions } from 'electron';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'fs';
 import { arch, release, tmpdir } from 'os';
-import { dirname, join } from 'path';
+import { dirname, join, resolve } from 'path';
 import { pathToFileURL } from 'url';
 import { MockServerProcessManager } from './services/MockServerProcessManager';
 import { MockServerAdapter, routeToExpectation, upsertRouteFromCapturedRequest, createFullMockRouteFromCaptured, createFullMockRoutesFromCaptured, environmentToInterceptRoutes, environmentToProxyRequestMocks } from './services/MockServerAdapter';
@@ -18,7 +18,12 @@ import { setupAdbReverse, removeAdbReverse, getAdbStatus, connectAdbDevice, setu
 import { scrcpyMirrorService, getMirrorStatus } from './services/scrcpyMirror';
 import { logcatService, openDeepLink } from './services/logcatService';
 import { evidenceStorage } from './services/EvidenceStorage';
-import type { EvidenceEvent } from '../shared/evidence';
+import type { EvidenceEvent, EvidenceRecord } from '../shared/evidence';
+import {
+  MOCKFORGE_MAX_FILE_BYTES,
+  packMockforgeEvidence,
+  unpackMockforgeEvidence,
+} from '../shared/mockforgeFile';
 import { adbPairingService } from './services/adbPairingService';
 import { copyMediaFileToClipboard } from './utils/mirrorCaptureClipboard';
 import { DEFAULT_PORT } from '../shared/constants';
@@ -533,8 +538,14 @@ function createWindow(): void {
 
   mainWindow.maximize();
 
+  mainWindow.webContents.once('did-finish-load', () => {
+    rendererReady = true;
+    flushPendingEvidenceImports();
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
+    rendererReady = false;
   });
 }
 
@@ -614,6 +625,83 @@ function stopTrafficPolling(): void {
     trafficPollInterval = null;
   }
 }
+
+// --- .mockforge file association (open via OS) ---
+//
+// Double-clicking a .mockforge file imports it into the evidence
+// library. macOS delivers it through 'open-file'; Windows/Linux pass it
+// as argv, which needs a single-instance lock so a second launch hands
+// the path to the running app instead of starting a rival instance
+// (two instances would fight over the MockServer/proxy ports anyway).
+
+let rendererReady = false;
+const pendingEvidenceImports: string[] = [];
+
+type EvidenceImportResult = {
+  success: boolean;
+  canceled?: boolean;
+  record?: EvidenceRecord;
+  name?: string;
+  error?: string;
+};
+
+/** Validate + unpack a .mockforge file into the library under a new id. */
+function importEvidenceFile(filePath: string): EvidenceImportResult {
+  try {
+    const stat = statSync(filePath);
+    if (!stat.isFile()) return { success: false, error: 'Not a file' };
+    if (stat.size > MOCKFORGE_MAX_FILE_BYTES) {
+      return { success: false, error: 'File is too large to be a MockForge evidence' };
+    }
+    const unpacked = unpackMockforgeEvidence(readFileSync(filePath));
+    const record = evidenceStorage.importRecord(unpacked.record, Buffer.from(unpacked.video));
+    return { success: true, record, name: record.meta.name };
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : 'Import failed' };
+  }
+}
+
+function flushPendingEvidenceImports(): void {
+  if (!rendererReady || !mainWindow) return;
+  while (pendingEvidenceImports.length > 0) {
+    const filePath = pendingEvidenceImports.shift()!;
+    const result = importEvidenceFile(filePath);
+    mainWindow.webContents.send('evidences:imported', {
+      success: result.success,
+      name: result.name,
+      error: result.error,
+    });
+  }
+}
+
+function queueEvidenceImports(filePaths: string[]): void {
+  const mockforgeFiles = filePaths.filter(
+    (filePath) => typeof filePath === 'string' && filePath.toLowerCase().endsWith('.mockforge'),
+  );
+  if (mockforgeFiles.length === 0) return;
+  pendingEvidenceImports.push(...mockforgeFiles.map((filePath) => resolve(filePath)));
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  }
+  flushPendingEvidenceImports();
+}
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', (_event, argv) => {
+    queueEvidenceImports(argv.slice(1));
+  });
+  // Cold start with a file argument (Windows/Linux file association).
+  queueEvidenceImports(process.argv.slice(app.isPackaged ? 1 : 2));
+}
+
+app.on('open-file', (event, filePath) => {
+  event.preventDefault();
+  queueEvidenceImports([filePath]);
+});
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'mockforge-evidence', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
@@ -884,30 +972,57 @@ ipcMain.handle('evidences:save', (_e, input: {
   video: ArrayBuffer;
 }) => evidenceStorage.save({ ...input, video: Buffer.from(input.video) }));
 ipcMain.handle('evidences:delete', (_e, id: string) => evidenceStorage.delete(id));
-ipcMain.handle('evidences:export', async (_e, id: string) => {
+ipcMain.handle('evidences:export', async (_e, id: string, format: 'video' | 'mockforge') => {
   const record = evidenceStorage.get(id);
   const videoPath = evidenceStorage.videoPath(id);
   if (!record || !videoPath) return { success: false, error: 'Evidence not found' };
-  const extension = record.meta.mimeType.includes('mp4') ? 'mp4' : 'webm';
+  // 'video' shares anywhere (plain .webm/.mp4, no sidecar); 'mockforge'
+  // is the single-file bundle (video + timeline) only MockForge opens.
+  // The internal library sidecar in ~/.mockforge/evidences is untouched.
+  const asMockforge = format === 'mockforge';
+  const extension = asMockforge
+    ? 'mockforge'
+    : record.meta.mimeType.includes('mp4') ? 'mp4' : 'webm';
   const result = await dialog.showSaveDialog(mainWindow!, {
-    title: 'Export evidence',
+    title: asMockforge ? 'Save .mockforge evidence' : 'Export evidence video',
     defaultPath: join(app.getPath('videos'), 'MockForge', `${record.meta.name}.${extension}`),
-    filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+    filters: [asMockforge
+      ? { name: 'MockForge evidence', extensions: ['mockforge'] }
+      : { name: extension.toUpperCase(), extensions: [extension] }],
   });
   if (result.canceled || !result.filePath) return { success: false, canceled: true };
   try {
     ensureParentDirectory(result.filePath);
-    copyFileSync(videoPath, result.filePath);
-    // If the chosen path has no matching extension, appending is the only
-    // safe derivation: a no-op replace would overwrite the video just
-    // copied with the timeline JSON.
-    const timelinePath = result.filePath.toLowerCase().endsWith(`.${extension}`)
-      ? `${result.filePath.slice(0, -(extension.length + 1))}.timeline.json`
-      : `${result.filePath}.timeline.json`;
-    writeFileSync(timelinePath, JSON.stringify(record, null, 2), 'utf8');
+    if (asMockforge) {
+      const video = evidenceStorage.readVideo(id);
+      if (!video) return { success: false, error: 'Evidence not found' };
+      writeFileSync(result.filePath, packMockforgeEvidence(record, video, { appVersion: packageJson.version }));
+    } else {
+      copyFileSync(videoPath, result.filePath);
+    }
     return { success: true, path: result.filePath };
   } catch (error) {
     return { success: false, error: error instanceof Error ? error.message : 'Export failed' };
+  }
+});
+ipcMain.handle('evidences:import', async () => {
+  const result = await dialog.showOpenDialog(mainWindow!, {
+    title: 'Import .mockforge evidence',
+    properties: ['openFile'],
+    filters: [{ name: 'MockForge evidence', extensions: ['mockforge'] }],
+  });
+  if (result.canceled || result.filePaths.length === 0) return { success: false, canceled: true };
+  return importEvidenceFile(result.filePaths[0]);
+});
+ipcMain.handle('evidences:copy-video', async (_e, id: string) => {
+  const record = evidenceStorage.get(id);
+  const videoPath = evidenceStorage.videoPath(id);
+  if (!record || !videoPath) return { success: false, error: 'Evidence not found' };
+  try {
+    await copyMediaFileToClipboard(videoPath, record.meta.mimeType);
+    return { success: true };
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : 'Failed to copy video' };
   }
 });
 

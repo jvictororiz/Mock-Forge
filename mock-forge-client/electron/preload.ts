@@ -102,7 +102,14 @@ const api: MockForgeAPI = {
     get: (id) => ipcRenderer.invoke('evidences:get', id),
     save: (input) => ipcRenderer.invoke('evidences:save', input),
     delete: (id) => ipcRenderer.invoke('evidences:delete', id),
-    export: (id) => ipcRenderer.invoke('evidences:export', id),
+    export: (id, format) => ipcRenderer.invoke('evidences:export', id, format),
+    import: () => ipcRenderer.invoke('evidences:import'),
+    copyVideo: (id) => ipcRenderer.invoke('evidences:copy-video', id),
+    onImported: (callback) => {
+      const handler = (_event: Electron.IpcRendererEvent, result: { success: boolean; name?: string; error?: string }) => callback(result);
+      ipcRenderer.on('evidences:imported', handler);
+      return () => ipcRenderer.removeListener('evidences:imported', handler);
+    },
   },
   logcat: {
     start: (deviceId) => ipcRenderer.invoke('logcat:start', deviceId),

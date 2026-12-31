@@ -142,7 +142,13 @@ export function EvidencesView() {
   useEffect(() => {
     void refresh();
     const interval = setInterval(() => void refresh(), 5000);
-    return () => clearInterval(interval);
+    // A .mockforge file opened via the OS lands in the library from the
+    // main process; App shows the toast, here we just refresh the list.
+    const unsubscribe = window.mockforge.evidences.onImported(() => void refresh());
+    return () => {
+      clearInterval(interval);
+      unsubscribe();
+    };
   }, [refresh]);
 
   const toggleCompare = (id: string) => {
@@ -192,12 +198,32 @@ export function EvidencesView() {
     void refresh();
   };
 
-  const handleExport = async (id: string) => {
+  const handleExport = async (id: string, format: 'video' | 'mockforge') => {
     try {
-      const result = await window.mockforge.evidences.export(id);
+      const result = await window.mockforge.evidences.export(id, format);
       if (!result.success && !result.canceled && result.error) showToast(result.error, 'error');
     } catch (error) {
       showToast(error instanceof Error ? error.message : t.evidences.notFound, 'error');
+    }
+  };
+
+  const handleImport = async () => {
+    try {
+      const result = await window.mockforge.evidences.import();
+      if (result.canceled) return;
+      if (result.success && result.record) {
+        showToast(t.evidences.imported(result.record.meta.name), 'success');
+        setCompareRecords(null);
+        setSelected(result.record);
+        void refresh();
+      } else {
+        showToast(result.error ? `${t.evidences.importFailed}: ${result.error}` : t.evidences.importFailed, 'error');
+      }
+    } catch (error) {
+      showToast(
+        error instanceof Error ? `${t.evidences.importFailed}: ${error.message}` : t.evidences.importFailed,
+        'error',
+      );
     }
   };
 
@@ -251,8 +277,11 @@ export function EvidencesView() {
             ← {t.evidences.back}
           </button>
           <h2 style={styles.title}>{selected.meta.name}</h2>
-          <button type="button" style={styles.secondaryBtn} onClick={() => void handleExport(selected.meta.id)}>
-            {t.evidences.export}
+          <button type="button" style={styles.secondaryBtn} onClick={() => void handleExport(selected.meta.id, 'video')}>
+            {t.evidences.exportVideo}
+          </button>
+          <button type="button" style={styles.secondaryBtn} onClick={() => void handleExport(selected.meta.id, 'mockforge')}>
+            {t.evidences.exportMockforge}
           </button>
         </div>
         <EvidencePlayer record={selected} onlyHereLabel={t.evidences.onlyHere} />
@@ -262,7 +291,12 @@ export function EvidencesView() {
 
   return (
     <div style={styles.wrap}>
-      <h2 style={styles.title}>{t.evidences.title}</h2>
+      <div style={styles.headerRow}>
+        <h2 style={styles.title}>{t.evidences.title}</h2>
+        <button type="button" style={styles.secondaryBtn} onClick={() => void handleImport()}>
+          {t.evidences.import}
+        </button>
+      </div>
       <p style={styles.body}>{t.evidences.body}</p>
       {metas.length === 0 ? (
         <p style={styles.empty}>{t.evidences.empty}</p>
@@ -301,8 +335,11 @@ export function EvidencesView() {
                     <input type="checkbox" checked={compareIds.includes(meta.id)} onChange={() => toggleCompare(meta.id)} />
                     {t.evidences.compare}
                   </label>
-                  <button type="button" style={styles.secondaryBtn} onClick={() => void handleExport(meta.id)}>
-                    {t.evidences.export}
+                  <button type="button" style={styles.secondaryBtn} onClick={() => void handleExport(meta.id, 'video')}>
+                    {t.evidences.exportVideo}
+                  </button>
+                  <button type="button" style={styles.secondaryBtn} onClick={() => void handleExport(meta.id, 'mockforge')}>
+                    {t.evidences.exportMockforge}
                   </button>
                   <button type="button" style={styles.dangerBtn} onClick={() => void handleDelete(meta.id)}>
                     {t.evidences.delete}
