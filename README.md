@@ -24,6 +24,14 @@ Request overrides merge field by field (pick exactly which JSON leaf paths and h
 
 ![MockForge request mock editor overriding total and coupon in merge mode](docs/screenshot-request-mock.png)
 
+## Advanced evidence: the screen and what happened on it, in one video
+
+Record the mirrored Android device next to a live timeline of what the app actually did — analytics events with their parameters item by item, endpoints called (with mock/forward badges), logcat errors and deep links, each at its real timestamp. You pick which sources go in, filter by text, and record at 720p (default, easy to share) or 1080p. Bursts of events are paced into the timeline without losing their real timestamps.
+
+![MockForge advanced evidence: device screen beside a timeline of analytics and endpoint events](docs/advanced-evidence.png)
+
+Save just the video to share anywhere, or a single **`.mockforge`** package (video + structured timeline) that only MockForge reads: whoever opens it gets the timeline and can **compare two evidences side by side**, synced by relative time, with events that only appear on one side highlighted — for example, the analytics event that fires on Android but not on iOS. Double-clicking a `.mockforge` file opens and imports it.
+
 ## Features
 
 - **Embedded MockServer** — start and stop the local server in one click, with the runtime bundled and a configurable port.
@@ -32,7 +40,8 @@ Request overrides merge field by field (pick exactly which JSON leaf paths and h
 - **Tailored responses** — build a response from a captured call, with templates, variants and full payload editing in a Monaco-based JSON editor that stays responsive with large payloads.
 - **Mock request + mock response** — both directions on the same route, with independent variants and rules: answer locally, modify-and-forward to the real backend, both, or passthrough.
 - **Shareable environments** — save configurations as JSON, export them and share with your team.
-- **Android integration** — ADB tunnel for physical devices and emulators, ready-to-paste URLs, plus device screen mirroring next to the traffic, with screenshot and recording.
+- **Android integration** — ADB tunnel for physical devices and emulators, ready-to-paste URLs, plus device screen mirroring next to the traffic, with screenshot and recording, QR pairing, clean logcat with an Analytics view, and saved deep links.
+- **Advanced evidence** — record the device beside a live timeline of analytics, endpoints, errors and deep links; compare two evidences side by side and share them as a single `.mockforge` package.
 - **MCP ready** — connect MCP-compatible assistants to query and edit environments and routes.
 - **Auto-update** — check for updates in the app under **Settings → System → Check for updates**.
 
