@@ -39,6 +39,13 @@ export type Messages = {
     evidenceCaption: string;
     details: { title: string; body: string }[];
   };
+  evidence: {
+    title: string;
+    sub: string;
+    imageAlt: string;
+    imageCaption: string;
+    details: { title: string; body: string }[];
+  };
   screenshots: {
     title: string;
     sub: string;
@@ -150,6 +157,28 @@ export const messages: Messages = {
       },
     ],
   },
+  evidence: {
+    title: 'Evidência avançada: a tela e o que aconteceu nela, no mesmo vídeo',
+    sub: 'Grave o device espelhado ao lado de uma timeline ao vivo — analytics disparados, endpoints chamados, erros e deep links, cada um no seu instante. É a prova que o time de produto e o de QA conseguem ler sem abrir o logcat.',
+    imageAlt:
+      'Vídeo de evidência avançada do MockForge: tela do app à esquerda e timeline à direita com eventos de analytics e endpoints, parâmetros item a item',
+    imageCaption:
+      'Um frame real de evidência: à esquerda a tela, à direita a timeline com selos por tipo — ANALYTICS em roxo com parâmetros chave=valor item a item, ENDPOINT com método, status e selo de mock. Você escolhe o que entra (analytics, endpoints, erros, deep links), filtra por texto e grava em 720p ou 1080p.',
+    details: [
+      {
+        title: 'Compare duas evidências',
+        body: 'Coloque duas gravações lado a lado, sincronizadas pelo tempo relativo, e veja destacados os eventos que só aparecem de um lado — ex.: o analytics que dispara no Android e não no iOS.',
+      },
+      {
+        title: 'Arquivo .mockforge',
+        body: 'Salve só o vídeo para compartilhar em qualquer lugar, ou o pacote .mockforge com vídeo e timeline estruturada juntos. Quem abre no MockForge ganha a timeline e a comparação, não só o vídeo — dois cliques no arquivo já importam.',
+      },
+      {
+        title: 'Feita para rajadas',
+        body: 'Vários eventos no mesmo instante não se atropelam: a timeline cadencia a entrada preservando o timestamp real de cada disparo, com indicador de quantos aguardam.',
+      },
+    ],
+  },
   screenshots: {
     title: 'Interface pensada para o dia a dia',
     sub: 'Tráfego, editor de mocks e ambientes no mesmo lugar — pronto para o fluxo de desenvolvimento.',
@@ -193,8 +222,8 @@ export const messages: Messages = {
         body: 'Túnel ADB para devices físicos e emuladores, com URLs prontas para colar no app.',
       },
       {
-        title: 'Espelho de tela',
-        body: 'Acompanhe o device Android ao lado do tráfego, com captura de tela e gravação.',
+        title: 'Evidência avançada',
+        body: 'Grave a tela do device ao lado da timeline de analytics, endpoints e erros, compare duas evidências e compartilhe o pacote .mockforge.',
       },
       {
         title: 'Pronto para IA (MCP)',
