@@ -21,6 +21,12 @@ const canonical = `${site}${canonicalPath === '/' ? '' : canonicalPath}`;
     <meta name="theme-color" content="#1a1a1f" />
     <title>{title}</title>
     {canonical && <link rel="canonical" href={canonical} />}
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    {canonical && <meta property="og:url" content={canonical} />}
+    {site && <meta property="og:image" content={`${site}/screenshots/advanced-evidence.png`} />}
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
