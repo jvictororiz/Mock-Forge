@@ -184,6 +184,8 @@ function mergeIncomingTrafficRecord(
   };
 }
 
+const MAX_TRAFFIC_RECORDS = 2000;
+
 function appendTrafficRecords(
   previous: CapturedRequest[],
   incoming: CapturedRequest[],
@@ -192,9 +194,13 @@ function appendTrafficRecords(
     return { merged: previous, added: [] };
   }
 
-  let next = [...previous];
+  // Work on a mutable copy with an incremental lookup: rebuilding the
+  // index and copying the whole list per record made a 1000-record
+  // burst quadratic and froze the UI.
+  const next = [...previous];
   const added: CapturedRequest[] = [];
-  let lookup = buildTrafficLookup(next);
+  const lookup = buildTrafficLookup(next);
+  const fresh: CapturedRequest[] = [];
 
   for (const req of incoming) {
     const traceId = getTraceId(req);
@@ -214,18 +220,29 @@ function appendTrafficRecords(
       const existing = next[existingIndex];
       const mergedRecord = mergeIncomingTrafficRecord(existing, req);
       if (!capturedRequestSnapshotEqual(existing, mergedRecord)) {
-        next = [...next];
         next[existingIndex] = mergedRecord;
-        lookup = buildTrafficLookup(next);
       }
     } else {
-      next = [req, ...next];
+      // Append to the working array (reordered at the end) and index
+      // immediately so duplicates within the same batch merge instead
+      // of duplicating.
+      fresh.push(req);
       added.push(req);
-      lookup = buildTrafficLookup(next);
+      lookup.byId.set(req.id, next.length);
+      if (traceId) lookup.byTraceId.set(traceId, next.length);
+      next.push(req);
     }
   }
 
-  return { merged: next, added };
+  const merged = fresh.length > 0
+    ? [...fresh.reverse(), ...next.slice(0, previous.length)]
+    : next;
+  return {
+    merged: merged.length > MAX_TRAFFIC_RECORDS
+      ? merged.slice(0, MAX_TRAFFIC_RECORDS)
+      : merged,
+    added,
+  };
 }
 
 function trafficConsumersEqual(

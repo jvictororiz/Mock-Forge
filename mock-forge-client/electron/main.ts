@@ -681,6 +681,15 @@ function flushPendingEvidenceImports(): void {
   }
 }
 
+function focusMainWindow(): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  } else if (app.isReady()) {
+    createWindow();
+  }
+}
+
 function queueEvidenceImports(filePaths: string[], workingDirectory?: string): void {
   const mockforgeFiles = filePaths.filter(
     (filePath) => typeof filePath === 'string' && filePath.toLowerCase().endsWith('.mockforge'),
@@ -691,14 +700,9 @@ function queueEvidenceImports(filePaths: string[], workingDirectory?: string): v
   pendingEvidenceImports.push(
     ...mockforgeFiles.map((filePath) => resolve(workingDirectory ?? process.cwd(), filePath)),
   );
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.focus();
-  } else if (app.isReady()) {
-    // macOS: window closed but app alive — reopen so the import is
-    // visible instead of sitting in the queue until a manual reopen.
-    createWindow();
-  }
+  // macOS: window closed but app alive — reopen so the import is
+  // visible instead of sitting in the queue until a manual reopen.
+  focusMainWindow();
   flushPendingEvidenceImports();
 }
 
@@ -707,6 +711,10 @@ if (!gotSingleInstanceLock) {
   app.quit();
 } else {
   app.on('second-instance', (_event, argv, workingDirectory) => {
+    // Relaunching the app with no file used to do nothing visible:
+    // queueEvidenceImports returns early and the existing window
+    // stayed minimized/behind other windows.
+    focusMainWindow();
     queueEvidenceImports(argv.slice(1), workingDirectory);
   });
   // Cold start with a file argument (Windows/Linux file association).
@@ -768,7 +776,14 @@ app.whenReady().then(() => {
   });
 });
 
-app.on('window-all-closed', async () => {
+async function cleanupForQuit(finalQuit: boolean): Promise<void> {
+  // On macOS window-all-closed is not quit: the MCP bridge must stay
+  // up (or MCP writes go to disk under the still-running app) and a
+  // pairing in progress must not be cancelled by closing the window.
+  if (finalQuit) {
+    stopMcpBridge();
+    adbPairingService.stop();
+  }
   void githubFeedback.cancelSignIn();
   stopTrafficPolling();
   stopAdbPolling();
@@ -777,19 +792,36 @@ app.on('window-all-closed', async () => {
   await removeAdbReverse(getPublicPort());
   await tcpProxy.stop();
   await processManager.stop();
-  if (process.platform !== 'darwin') app.quit();
+}
+
+app.on('window-all-closed', async () => {
+  await cleanupForQuit(process.platform !== 'darwin');
+  if (process.platform !== 'darwin') {
+    quitCleanupDone = true; // already cleaned: don't redo it in before-quit
+    app.quit();
+  }
 });
 
-app.on('before-quit', async () => {
-  stopMcpBridge();
-  void githubFeedback.cancelSignIn();
-  stopTrafficPolling();
-  stopAdbPolling();
-  logcatService.stopAll();
-  await scrcpyMirrorService.stop();
-  await removeAdbReverse(getPublicPort());
-  await tcpProxy.stop();
-  await processManager.stop();
+// Electron does not wait for an async before-quit handler: Cmd+Q /
+// menu Quit used to exit the process while the awaits below were
+// still pending, orphaning the Java MockServer, the proxy, and the
+// adb shell behind the mirror (holding their ports for the next
+// launch). Hold the quit until cleanup finishes, bounded so a hung
+// child can never make the app unquittable.
+let quitCleanupDone = false;
+let quitCleanupInFlight = false;
+app.on('before-quit', (event) => {
+  if (quitCleanupDone) return;
+  event.preventDefault();
+  if (quitCleanupInFlight) return;
+  quitCleanupInFlight = true;
+  const timeout = new Promise<void>((resolve) => setTimeout(resolve, 10_000));
+  void Promise.race([cleanupForQuit(true), timeout])
+    .catch((error) => console.error('Cleanup on quit failed', error))
+    .finally(() => {
+      quitCleanupDone = true;
+      app.quit();
+    });
 });
 
 // --- IPC Handlers ---
@@ -1546,7 +1578,9 @@ ipcMain.handle('route:execute', async (_e, routeInput: Route) => {
 
 ipcMain.handle('expectations:sync', async () => {
   if (!currentEnvironment || !isServerRunning()) return;
-  await getAdapter().syncEnvironment(currentEnvironment);
+  // Manual resync must bypass the unchanged-hash skip: the point is to
+  // recover when MockServer state drifted from the environment.
+  await getAdapter().syncEnvironment(currentEnvironment, { force: true });
 });
 
 ipcMain.handle('mcp:list-clients', () => listDetectedClients());

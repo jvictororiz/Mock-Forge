@@ -13,6 +13,7 @@ import {
   serializeInjectKeycode,
   serializeInjectScroll,
   serializeInjectText,
+  serializeInjectTextChunks,
   serializeInjectTouch,
   socketNameForScid,
   truncateUtf8,
@@ -90,6 +91,22 @@ describe('scrcpyControl', () => {
     const payload = serializeInjectText(longText);
     const length = new DataView(payload.buffer).getUint32(1, false);
     expect(length).toBeLessThanOrEqual(MAX_INJECT_TEXT_BYTES);
+  });
+
+  it('chunks long pastes instead of truncating at 300 bytes', () => {
+    const text = `${'ã'.repeat(1000)}${'😀'.repeat(200)}${'x'.repeat(100_000)}`;
+    const chunks = serializeInjectTextChunks(text);
+    expect(chunks.length).toBeGreaterThan(300);
+    let rejoined = '';
+    for (const chunk of chunks) {
+      const length = new DataView(chunk.buffer, chunk.byteOffset).getUint32(1, false);
+      expect(length).toBeLessThanOrEqual(MAX_INJECT_TEXT_BYTES);
+      expect(chunk.length).toBe(5 + length);
+      rejoined += new TextDecoder().decode(chunk.slice(5));
+    }
+    expect(rejoined).toBe(text);
+    expect(serializeInjectTextChunks('')).toEqual([]);
+    expect(serializeInjectTextChunks('oi')).toHaveLength(1);
   });
 
   it('generates scrcpy-compatible mirror scids', () => {

@@ -20,7 +20,7 @@ import {
   KEY_ACTION_UP,
   serializeInjectKeycode,
   serializeInjectScroll,
-  serializeInjectText,
+  serializeInjectTextChunks,
   serializeInjectTouch,
   createMirrorScid,
   socketNameForScid,
@@ -456,7 +456,10 @@ class ScrcpyMirrorService {
       return { success: false };
     }
 
-    return this.writeControlPayload(serializeInjectText(normalized));
+    // One write for all chunks: paste order is preserved and a 100KB
+    // paste is a single socket write instead of ~340 small ones.
+    const chunks = serializeInjectTextChunks(normalized);
+    return this.writeControlPayload(Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))));
   }
 
   injectKey(input: MirrorKeyInput): { success: boolean } {

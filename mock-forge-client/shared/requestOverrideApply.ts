@@ -1,6 +1,11 @@
 import type { MatchRule, RequestOverride } from './types';
 import { matchesRoutePath } from './routePathMatch';
-import { parseJsonBody, applyMergeFields, getValueAtPath } from './jsonMergeUtils';
+import {
+  parseJsonBody,
+  applyMergeFields,
+  getValueAtPath,
+  setOwnProperty,
+} from './jsonMergeUtils';
 
 export interface ProxyRequestMockRoute {
   method: string;
@@ -43,11 +48,43 @@ export function mergeValues(base: unknown, patch: unknown): unknown {
 
   const result: Record<string, unknown> = { ...base };
   for (const [key, value] of Object.entries(patch)) {
-    const current = result[key];
+    // Own properties only: merging a `__proto__`/`constructor` patch key
+    // must shadow, never traverse into Object.prototype (see
+    // setOwnProperty in jsonMergeUtils).
+    const current = Object.prototype.hasOwnProperty.call(result, key)
+      ? result[key]
+      : undefined;
     if (isPlainObject(current) && isPlainObject(value)) {
-      result[key] = mergeValues(current, value);
+      setOwnProperty(result, key, mergeValues(current, value));
     } else {
-      result[key] = value;
+      setOwnProperty(result, key, value);
+    }
+  }
+  return result;
+}
+
+/**
+ * Override headers come from route config / imported environments and are
+ * handed to Node's http.request, which THROWS on a CRLF value or invalid
+ * name — synchronously, inside the proxy's request handler, killing the
+ * proxy process for every client. Drop invalid entries instead; a typo'd
+ * header must not take the whole proxy down (or smuggle a second header).
+ */
+const HEADER_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
+export function isValidHeaderEntry(name: string, value: unknown): value is string {
+  return typeof value === 'string'
+    && HEADER_NAME_PATTERN.test(name)
+    && !/[\u0000-\u001f\u007f]/.test(value);
+}
+
+export function sanitizeOverrideHeaders(
+  headers: Record<string, string>,
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const [name, value] of Object.entries(headers || {})) {
+    if (isValidHeaderEntry(name, value)) {
+      result[name] = value;
     }
   }
   return result;
@@ -98,9 +135,9 @@ export function applyBodyOverride(
 export function applyHeadersOverride(
   incomingHeaders: Record<string, string>,
   requestOverride: RequestOverride,
-  upstreamHost?: string | null,
+  upstreamAuthority?: string | null,
 ): Record<string, string> {
-  const source = requestOverride.headers || {};
+  const source = sanitizeOverrideHeaders(requestOverride.headers || {});
   if (Object.keys(source).length === 0) {
     return incomingHeaders;
   }
@@ -114,6 +151,13 @@ export function applyHeadersOverride(
     const next = { ...incomingHeaders };
     for (const field of fields) {
       if (source[field] !== undefined) {
+        // Replace any differently-cased incoming copy so Node does not
+        // send both (duplicate Authorization etc.).
+        for (const key of Object.keys(next)) {
+          if (key !== field && key.toLowerCase() === field.toLowerCase()) {
+            delete next[key];
+          }
+        }
         next[field] = source[field];
       }
     }
@@ -121,9 +165,9 @@ export function applyHeadersOverride(
   }
 
   const next = { ...source };
-  if (upstreamHost) {
-    next.Host = upstreamHost;
-    next.host = upstreamHost;
+  if (upstreamAuthority) {
+    next.Host = upstreamAuthority;
+    next.host = upstreamAuthority;
   }
   return next;
 }

@@ -112,7 +112,7 @@ const { t } = Astro.props;
   function findAsset(assets, patterns) {
     if (!Array.isArray(assets)) return null;
     for (const pattern of patterns) {
-      const match = assets.find((a) => pattern.test(a.name));
+      const match = assets.find((a) => a && typeof a.name === 'string' && pattern.test(a.name));
       if (match) return match;
     }
     return null;
@@ -164,7 +164,7 @@ const { t } = Astro.props;
     const list = await fetch(`${API}?per_page=10`, { headers });
     if (!list.ok) throw new Error(`HTTP ${list.status}`);
     const releases = await list.json();
-    return releases.find((release) => release.assets?.length) ?? null;
+    return releases.find((release) => release && !release.prerelease && !release.draft && release.assets?.length) ?? null;
   }
 
   function releaseVersion(release) {
@@ -183,9 +183,13 @@ const { t } = Astro.props;
     const intelBtn = document.querySelector('[data-download="mac-x64"]');
 
     let release = null;
+    let apiFailed = false;
     try {
       release = await fetchLatestRelease();
     } catch {
+      // Network/rate-limit: keep the stable latest-download links.
+      // Only an API-confirmed missing release/asset disables a button.
+      apiFailed = true;
       release = null;
     }
 
@@ -203,11 +207,12 @@ const { t } = Astro.props;
     const armAsset = findAsset(assets, [/mac-arm64\.dmg$/i, /mac-.*arm.*\.dmg$/i]);
     const intelAsset = findAsset(assets, [/mac-x64\.dmg$/i, /mac-.*x64.*\.dmg$/i]);
 
-    const winReady = applyAsset(windowsBtn, windowsAsset, windowsBtn?.getAttribute('href'));
-    const armReady = applyAsset(armBtn, armAsset, armBtn?.getAttribute('href'));
-    const intelReady = applyAsset(intelBtn, intelAsset, intelBtn?.getAttribute('href'));
+    const fallback = (btn) => (apiFailed ? btn?.getAttribute('href') : null);
+    const winReady = applyAsset(windowsBtn, windowsAsset, fallback(windowsBtn));
+    const armReady = applyAsset(armBtn, armAsset, fallback(armBtn));
+    const intelReady = applyAsset(intelBtn, intelAsset, fallback(intelBtn));
 
-    if (!winReady && !armReady && !intelReady) {
+    if (!winReady || !armReady || !intelReady) {
       if (status) {
         status.hidden = false;
         status.textContent = unavailableLabel;

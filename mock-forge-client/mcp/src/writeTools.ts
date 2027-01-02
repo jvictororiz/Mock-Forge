@@ -16,8 +16,20 @@ function argsOf(args: Record<string, unknown> | undefined): Record<string, unkno
   return args ?? {};
 }
 
-function optionalString(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined;
+/**
+ * Present-but-wrong-typed arguments are errors, not silently dropped:
+ * an AI caller passing statusCode: "404" or enabled: "false" used to
+ * get a success response for a no-op (or a default port), then report
+ * to the user that the change was made.
+ */
+function typeName(value: unknown): string {
+  return Array.isArray(value) ? 'array' : value === null ? 'null' : typeof value;
+}
+
+function optionalString(value: unknown, label: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') throw new Error(`${label} must be a string, got ${typeName(value)}`);
+  return value;
 }
 
 function requireString(value: unknown, label: string): string {
@@ -25,16 +37,25 @@ function requireString(value: unknown, label: string): string {
   return value;
 }
 
-function optionalNumber(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+function optionalNumber(value: unknown, label: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new Error(`${label} must be a number, got ${typeName(value)}`);
+  }
+  return value;
 }
 
-function optionalBoolean(value: unknown): boolean | undefined {
-  return typeof value === 'boolean' ? value : undefined;
+function optionalBoolean(value: unknown, label: string): boolean | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'boolean') throw new Error(`${label} must be a boolean, got ${typeName(value)}`);
+  return value;
 }
 
-function optionalStringRecord(value: unknown): Record<string, string> | undefined {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+function optionalStringRecord(value: unknown, label: string): Record<string, string> | undefined {
+  if (value === undefined) return undefined;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`${label} must be an object, got ${typeName(value)}`);
+  }
   const result: Record<string, string> = {};
   for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
     if (entry === undefined || entry === null) continue;
@@ -43,76 +64,99 @@ function optionalStringRecord(value: unknown): Record<string, string> | undefine
   return result;
 }
 
-function optionalBody(value: unknown): string | undefined {
+const MAX_BODY_CHARS = 8 * 1024 * 1024;
+
+function optionalBody(value: unknown, label: string): string | undefined {
   if (value === undefined) return undefined;
-  if (typeof value === 'string') return value;
-  if (value === null) return 'null';
-  if (typeof value === 'object') return JSON.stringify(value, null, 2);
-  return String(value);
+  const body = typeof value === 'string'
+    ? value
+    : value === null
+      ? 'null'
+      : typeof value === 'object'
+        ? JSON.stringify(value, null, 2)
+        : String(value);
+  // The live bridge already caps payloads at 8MB; the disk path had no
+  // cap, so a huge body wrote a multi-MB environment file the app then
+  // had to load and sync.
+  if (body.length > MAX_BODY_CHARS) {
+    throw new Error(`${label} is too large (max ${MAX_BODY_CHARS} characters)`);
+  }
+  return body;
 }
 
-function optionalStringArray(value: unknown): string[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  return value.filter((item): item is string => typeof item === 'string');
+function optionalStringArray(value: unknown, label: string): string[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
+    throw new Error(`${label} must be an array of strings`);
+  }
+  return value as string[];
 }
 
-function optionalRules(value: unknown): RouteWriteInput['rules'] {
-  if (!Array.isArray(value)) return undefined;
+function optionalRules(value: unknown, label: string): RouteWriteInput['rules'] {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw new Error(`${label} must be an array`);
   const rules: NonNullable<RouteWriteInput['rules']> = [];
   for (const item of value) {
-    if (!item || typeof item !== 'object') continue;
-    const rule = item as Record<string, unknown>;
+    const rule = item as Record<string, unknown> | null;
     if (
-      rule.type !== 'header_equals'
-      && rule.type !== 'body_field_equals'
-      && rule.type !== 'query_param_equals'
-    ) continue;
-    if (typeof rule.key !== 'string' || typeof rule.value !== 'string') continue;
+      !rule || typeof rule !== 'object'
+      || (rule.type !== 'header_equals'
+        && rule.type !== 'body_field_equals'
+        && rule.type !== 'query_param_equals')
+      || typeof rule.key !== 'string' || typeof rule.value !== 'string'
+    ) {
+      throw new Error(
+        `${label} items must be {type: header_equals|body_field_equals|query_param_equals, key, value}`,
+      );
+    }
     rules.push({ type: rule.type, key: rule.key, value: rule.value });
   }
   return rules;
 }
 
 function optionalAction(value: unknown): RouteWriteInput['action'] {
+  if (value === undefined) return undefined;
   if (value === 'mock' || value === 'forward' || value === 'forward_with_override') return value;
-  return undefined;
+  throw new Error('action must be mock, forward, or forward_with_override');
 }
 
-function optionalMode(value: unknown): 'replace' | 'merge' | undefined {
+function optionalMode(value: unknown, label: string): 'replace' | 'merge' | undefined {
+  if (value === undefined) return undefined;
   if (value === 'replace' || value === 'merge') return value;
-  return undefined;
+  throw new Error(`${label} must be replace or merge`);
 }
 
 function routeInput(source: Record<string, unknown>): RouteWriteInput {
   return {
-    name: optionalString(source.name),
-    method: optionalString(source.method),
-    path: optionalString(source.path),
+    name: optionalString(source.name, 'name'),
+    method: optionalString(source.method, 'method'),
+    path: optionalString(source.path, 'path'),
     action: optionalAction(source.action),
-    statusCode: optionalNumber(source.statusCode),
-    headers: optionalStringRecord(source.headers),
-    body: optionalBody(source.body),
-    delayMs: optionalNumber(source.delayMs),
-    rules: optionalRules(source.rules),
-    enabled: optionalBoolean(source.enabled),
-    mockResponseEnabled: optionalBoolean(source.mockResponseEnabled),
-    mockRequestEnabled: optionalBoolean(source.mockRequestEnabled),
-    priority: optionalNumber(source.priority),
-    requestHeaders: optionalStringRecord(source.requestHeaders),
-    requestBody: optionalBody(source.requestBody),
-    requestHeadersMode: optionalMode(source.requestHeadersMode),
-    requestBodyMode: optionalMode(source.requestBodyMode),
-    requestMergeFields: optionalStringArray(source.requestMergeFields),
-    requestMergeHeaderFields: optionalStringArray(source.requestMergeHeaderFields),
-    requestRules: optionalRules(source.requestRules),
-    index: optionalNumber(source.index),
+    statusCode: optionalNumber(source.statusCode, 'statusCode'),
+    headers: optionalStringRecord(source.headers, 'headers'),
+    body: optionalBody(source.body, 'body'),
+    delayMs: optionalNumber(source.delayMs, 'delayMs'),
+    rules: optionalRules(source.rules, 'rules'),
+    enabled: optionalBoolean(source.enabled, 'enabled'),
+    mockResponseEnabled: optionalBoolean(source.mockResponseEnabled, 'mockResponseEnabled'),
+    mockRequestEnabled: optionalBoolean(source.mockRequestEnabled, 'mockRequestEnabled'),
+    priority: optionalNumber(source.priority, 'priority'),
+    requestHeaders: optionalStringRecord(source.requestHeaders, 'requestHeaders'),
+    requestBody: optionalBody(source.requestBody, 'requestBody'),
+    requestHeadersMode: optionalMode(source.requestHeadersMode, 'requestHeadersMode'),
+    requestBodyMode: optionalMode(source.requestBodyMode, 'requestBodyMode'),
+    requestMergeFields: optionalStringArray(source.requestMergeFields, 'requestMergeFields'),
+    requestMergeHeaderFields: optionalStringArray(source.requestMergeHeaderFields, 'requestMergeHeaderFields'),
+    requestRules: optionalRules(source.requestRules, 'requestRules'),
+    index: optionalNumber(source.index, 'index'),
   };
 }
 
 function upstreamPatch(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
   if (value === null || value === '') return null;
   if (typeof value === 'string') return value;
-  return undefined;
+  throw new Error(`upstreamUrl must be a string, got ${typeName(value)}`);
 }
 
 const routeProperties = {
@@ -270,18 +314,25 @@ export function buildWriteMutation(
       return {
         op: 'create_environment',
         name: requireString(args.name, 'name'),
-        port: optionalNumber(args.port),
-        upstreamUrl: optionalString(args.upstreamUrl),
+        port: optionalNumber(args.port, 'port'),
+        upstreamUrl: optionalString(args.upstreamUrl, 'upstreamUrl'),
       };
 
-    case 'update_environment':
+    case 'update_environment': {
+      const name = optionalString(args.name, 'name');
+      const port = optionalNumber(args.port, 'port');
+      const upstreamUrl = upstreamPatch(args.upstreamUrl);
+      if (name === undefined && port === undefined && upstreamUrl === undefined) {
+        throw new Error('update_environment needs at least one of name, port, upstreamUrl');
+      }
       return {
         op: 'update_environment',
         environmentId: requireString(args.environmentId, 'environmentId'),
-        name: optionalString(args.name),
-        port: optionalNumber(args.port),
-        upstreamUrl: upstreamPatch(args.upstreamUrl),
+        name,
+        port,
+        upstreamUrl,
       };
+    }
 
     case 'delete_environment':
       return {
@@ -293,55 +344,66 @@ export function buildWriteMutation(
       return {
         op: 'duplicate_environment',
         environmentId: requireString(args.environmentId, 'environmentId'),
-        name: optionalString(args.name),
+        name: optionalString(args.name, 'name'),
       };
 
-    case 'create_route':
+    case 'create_route': {
+      requireString(args.path, 'path');
       return {
         op: 'create_route',
         environmentId: requireString(args.environmentId, 'environmentId'),
         route: routeInput(args),
       };
+    }
 
-    case 'update_route':
+    case 'update_route': {
+      const patch = routeInput(args);
+      // Without routeId, method/path only identify the route; with
+      // routeId they are themselves a change (rename the endpoint).
+      const { method: _m, path: _p, ...rest } = patch;
+      const changes = args.routeId !== undefined ? patch : rest;
+      if (Object.values(changes).every((value) => value === undefined)) {
+        throw new Error('update_route needs at least one field to change (e.g. statusCode, body, enabled)');
+      }
       return {
         op: 'update_route',
         environmentId: requireString(args.environmentId, 'environmentId'),
-        routeId: optionalString(args.routeId),
-        method: optionalString(args.method),
-        path: optionalString(args.path),
-        patch: routeInput(args),
+        routeId: optionalString(args.routeId, 'routeId'),
+        method: optionalString(args.method, 'method'),
+        path: optionalString(args.path, 'path'),
+        patch,
       };
+    }
 
     case 'delete_route':
       return {
         op: 'delete_route',
         environmentId: requireString(args.environmentId, 'environmentId'),
-        routeId: optionalString(args.routeId),
-        method: optionalString(args.method),
-        path: optionalString(args.path),
+        routeId: optionalString(args.routeId, 'routeId'),
+        method: optionalString(args.method, 'method'),
+        path: optionalString(args.path, 'path'),
       };
 
     case 'duplicate_route':
       return {
         op: 'duplicate_route',
         environmentId: requireString(args.environmentId, 'environmentId'),
-        routeId: optionalString(args.routeId),
-        method: optionalString(args.method),
-        path: optionalString(args.path),
-        name: optionalString(args.name),
+        routeId: optionalString(args.routeId, 'routeId'),
+        method: optionalString(args.method, 'method'),
+        path: optionalString(args.path, 'path'),
+        name: optionalString(args.name, 'name'),
       };
 
     case 'set_route_mocks':
       return {
         op: 'set_route_mocks',
         environmentId: requireString(args.environmentId, 'environmentId'),
-        routeId: optionalString(args.routeId),
-        method: optionalString(args.method),
-        path: optionalString(args.path),
-        enabled: optionalBoolean(args.enabled),
-        mockResponseEnabled: optionalBoolean(args.mockResponseEnabled),
-        mockRequestEnabled: optionalBoolean(args.mockRequestEnabled),
+        routeId: optionalString(args.routeId, 'routeId'),
+        method: optionalString(args.method, 'method'),
+        path: optionalString(args.path, 'path'),
+        enabled: optionalBoolean(args.enabled, 'enabled'),
+        mockResponseEnabled: optionalBoolean(args.mockResponseEnabled, 'mockResponseEnabled'),
+        mockRequestEnabled: optionalBoolean(args.mockRequestEnabled, 'mockRequestEnabled'),
       };
 
     default:

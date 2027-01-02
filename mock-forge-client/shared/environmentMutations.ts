@@ -8,7 +8,7 @@ import {
   syncRouteEnabledWithMocks,
 } from './routeUtils';
 import type { CapturedRequest, Environment, HttpMethod, Route } from './types';
-import { prepareEnvironment } from './upstreamUtils';
+import { isUpstreamUrlValid, prepareEnvironment } from './upstreamUtils';
 import {
   createFullMockRouteFromCaptured,
   upsertRouteFromCapturedRequest,
@@ -43,6 +43,32 @@ function parseMethod(method: string | undefined, fallback: HttpMethod = 'GET'): 
     throw new Error(`Unsupported HTTP method: ${method}`);
   }
   return normalized;
+}
+
+function validateRouteNumbers(patch: RouteWriteInput): void {
+  // Stored verbatim before: statusCode 99999 / delayMs -5000 reached
+  // MockServer sync and failed (or behaved) unpredictably there,
+  // long after the MCP caller was told the change succeeded.
+  if (patch.statusCode !== undefined
+    && (!Number.isInteger(patch.statusCode) || patch.statusCode < 100 || patch.statusCode > 599)) {
+    throw new Error('statusCode must be an integer between 100 and 599');
+  }
+  if (patch.delayMs !== undefined
+    && (!Number.isFinite(patch.delayMs) || patch.delayMs < 0 || patch.delayMs > 600_000)) {
+    throw new Error('delayMs must be between 0 and 600000');
+  }
+  if (patch.priority !== undefined && !Number.isFinite(patch.priority)) {
+    throw new Error('priority must be a finite number');
+  }
+  if (patch.index !== undefined && (!Number.isInteger(patch.index) || patch.index < 0)) {
+    throw new Error('index must be a non-negative integer');
+  }
+}
+
+function validateUpstreamUrl(upstreamUrl: string | null | undefined): void {
+  if (typeof upstreamUrl === 'string' && upstreamUrl.trim() && !isUpstreamUrlValid(upstreamUrl)) {
+    throw new Error(`upstreamUrl is not a valid URL: ${upstreamUrl}`);
+  }
 }
 
 function parsePort(port: number | undefined, fallback: number): number {
@@ -201,6 +227,7 @@ function overlayRequest(route: Route, patch: RouteWriteInput): Route {
 }
 
 function applyRoutePatch(route: Route, patch: RouteWriteInput): Route {
+  validateRouteNumbers(patch);
   let next: Route = { ...route };
 
   if (patch.name !== undefined) {
@@ -311,6 +338,7 @@ export function applyEnvironmentMutation(
 ): EnvironmentMutationResult {
   switch (mutation.op) {
     case 'create_environment': {
+      validateUpstreamUrl(mutation.upstreamUrl);
       const name = mutation.name.trim();
       if (!name) throw new Error('name is required');
       const environment = prepareEnvironment({
@@ -336,6 +364,7 @@ export function applyEnvironmentMutation(
     }
 
     case 'update_environment': {
+      validateUpstreamUrl(mutation.upstreamUrl);
       const current = requireEnvironment(environments, mutation.environmentId);
       const name = mutation.name !== undefined ? mutation.name.trim() : current.name;
       if (!name) throw new Error('name cannot be empty');

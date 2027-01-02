@@ -51,5 +51,8 @@ describe('parseMdnsServices', () => {
     expect(findPairingService(services, 'mockforge-AbC123')).toBeNull();
     expect(findConnectService(services, '192.168.1.10')?.name).toBe('adb-b');
     expect(findConnectService(services)?.name).toBe('adb-a');
+    // After pairing with one host, never fall back to another device
+    // that happens to advertise _adb-tls-connect on the same network.
+    expect(findConnectService(services, '192.168.1.77')).toBeNull();
   });
 });

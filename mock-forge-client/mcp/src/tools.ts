@@ -22,13 +22,24 @@ export async function handleToolCall(
       return environment;
     }
 
-    case 'search_routes':
+    case 'search_routes': {
+      // Wrong-typed filters used to be dropped, returning every route
+      // as if the filter had matched.
+      for (const key of ['path', 'method', 'environmentId'] as const) {
+        if (args?.[key] !== undefined && typeof args[key] !== 'string') {
+          throw new Error(`${key} must be a string`);
+        }
+      }
+      if (args?.enabledOnly !== undefined && typeof args.enabledOnly !== 'boolean') {
+        throw new Error('enabledOnly must be a boolean');
+      }
       return searchRoutes({
-        path: typeof args?.path === 'string' ? args.path : undefined,
-        method: typeof args?.method === 'string' ? args.method : undefined,
-        environmentId: typeof args?.environmentId === 'string' ? args.environmentId : undefined,
+        path: args?.path as string | undefined,
+        method: args?.method as string | undefined,
+        environmentId: args?.environmentId as string | undefined,
         enabledOnly: args?.enabledOnly === true,
       });
+    }
 
     default:
       throw new Error(`Unknown tool: ${name}`);

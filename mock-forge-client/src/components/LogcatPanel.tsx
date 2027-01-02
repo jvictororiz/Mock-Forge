@@ -10,6 +10,10 @@ import {
 } from '../../shared/logcat';
 
 const MAX_ENTRIES = 5000;
+// Entries are immutable and retained across batches, so cache the
+// analytics extraction per entry instead of rescanning all 5000 on
+// every 120ms batch (~17ms of regex/JSON work per batch at capacity).
+const analyticsCache = new WeakMap<LogcatEntry, AnalyticsEvent | null>();
 const MAX_RENDERED = 600;
 const DEEP_LINK_HISTORY_KEY = 'mockforge.deepLinkHistory';
 const SAVED_DEEP_LINKS_KEY = 'mockforge.savedDeepLinks';
@@ -122,7 +126,11 @@ export function LogcatPanel({ deviceId }: { deviceId: string }) {
   const analyticsEvents = useMemo<AnalyticsEvent[]>(() => {
     const events: AnalyticsEvent[] = [];
     for (const entry of entries) {
-      const event = extractAnalyticsEvent(entry);
+      let event = analyticsCache.get(entry);
+      if (event === undefined) {
+        event = extractAnalyticsEvent(entry);
+        analyticsCache.set(entry, event);
+      }
       if (event) events.push(event);
     }
     return events;

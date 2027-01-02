@@ -126,6 +126,24 @@ describe('extractAnalyticsEvent', () => {
     expect(event).toMatchObject({ source: 'generic', name: 'button_tapped' });
   });
 
+  it('does not report SDK init/config/prose as events', () => {
+    // Regression corpus: 7 of these used to be detected as events.
+    const normal: Array<[string, string]> = [
+      ['Amplitude', 'Initializing amplitude name=production apiKey=abc'],
+      ['Braze', 'name=push_campaign opened=false'],
+      ['Adjust', 'event token abc123 name=install'],
+      ['Mixpanel', '{"name":"config","properties":{"debug":true}}'],
+      ['App', 'analytics consent: {"type":"granted","name":"user"}'],
+      ['EventLogger', 'logging event handler registered for click'],
+      ['SomeTag', 'Quoting docs: Logging event: origin=app,name=fake_event'],
+      ['Telemetry', 'event loop started, queue=0 workers=4'],
+      ['MyApp', 'Failed to send event to server, retry=3'],
+    ];
+    for (const [tag, message] of normal) {
+      expect(extractAnalyticsEvent(entry(tag, message)), `${tag}: ${message}`).toBeNull();
+    }
+  });
+
   it('ignores ordinary log lines', () => {
     expect(extractAnalyticsEvent(entry('OkHttp', '--> GET https://api.example.com/users'))).toBeNull();
     expect(extractAnalyticsEvent(entry('ActivityManager', 'Displayed com.example/.Main: +120ms'))).toBeNull();

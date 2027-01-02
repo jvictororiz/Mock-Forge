@@ -35,6 +35,21 @@ function InactiveMockPanel({
   );
 }
 
+function parseHeadersJson(val: string): Record<string, string> | null {
+  try {
+    const parsed: unknown = JSON.parse(val || '{}');
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const headers: Record<string, string> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value !== 'string') return null;
+      headers[key] = value;
+    }
+    return headers;
+  } catch {
+    return null;
+  }
+}
+
 function createResponse(name: string): MockResponse {
   return {
     id: crypto.randomUUID(),
@@ -151,11 +166,8 @@ const RouteDetailEditor = memo(function RouteDetailEditor({
   );
 
   const handleRequestHeadersJsonChange = useCallback((val: string) => {
-    try {
-      updateRequestOverride({ headers: JSON.parse(val || '{}') });
-    } catch {
-      // keep typing
-    }
+    const headers = parseHeadersJson(val);
+    if (headers) updateRequestOverride({ headers });
   }, [updateRequestOverride]);
 
   const handleRequestBodyChange = useCallback((val: string) => {
@@ -171,19 +183,13 @@ const RouteDetailEditor = memo(function RouteDetailEditor({
   }, [updateRequestOverride]);
 
   const handleRequestMergeHeadersChange = useCallback((val: string) => {
-    try {
-      updateRequestOverride({ headers: JSON.parse(val || '{}') });
-    } catch {
-      // keep typing
-    }
+    const headers = parseHeadersJson(val);
+    if (headers) updateRequestOverride({ headers });
   }, [updateRequestOverride]);
 
   const handleResponseHeadersJsonChange = useCallback((val: string) => {
-    try {
-      updateResponse({ headers: JSON.parse(val || '{}') });
-    } catch {
-      // keep typing
-    }
+    const headers = parseHeadersJson(val);
+    if (headers) updateResponse({ headers });
   }, [updateResponse]);
 
   const handleResponseBodyChange = useCallback((val: string) => {
@@ -432,14 +438,14 @@ const RouteDetailEditor = memo(function RouteDetailEditor({
                       onChange={handleRequestMergeHeadersChange}
                       onMergeFieldsChange={handleRequestMergeHeaderFieldsChange}
                       onValidationChange={requestHeadersValidation.onValidationChange}
-                      syncKey={`${route.id}:request:headers`}
+                      syncKey={`${route.id}:${activeRequest.id}:request:headers`}
                     />
                   ) : (
                     <JsonEditor
                       value={requestHeadersJson}
                       onChange={handleRequestHeadersJsonChange}
                       onValidationChange={requestHeadersValidation.onValidationChange}
-                      syncKey={`${route.id}:request:headers`}
+                      syncKey={`${route.id}:${activeRequest.id}:request:headers`}
                       minRows={8}
                     />
                   )}
@@ -477,7 +483,7 @@ const RouteDetailEditor = memo(function RouteDetailEditor({
                       onChange={handleRequestBodyChange}
                       onMergeFieldsChange={handleRequestMergeFieldsChange}
                       onValidationChange={requestBodyValidation.onValidationChange}
-                      syncKey={`${route.id}:request:body`}
+                      syncKey={`${route.id}:${activeRequest.id}:request:body`}
                       fillViewport
                     />
                   ) : (
@@ -485,7 +491,7 @@ const RouteDetailEditor = memo(function RouteDetailEditor({
                       value={activeRequest.body || ''}
                       onChange={handleRequestBodyChange}
                       onValidationChange={requestBodyValidation.onValidationChange}
-                      syncKey={`${route.id}:request:body`}
+                      syncKey={`${route.id}:${activeRequest.id}:request:body`}
                       minRows={12}
                       placeholder={t.routes.requestBodyPlaceholder}
                       fillViewport
@@ -586,7 +592,7 @@ const RouteDetailEditor = memo(function RouteDetailEditor({
                     value={responseHeadersJson}
                     onChange={handleResponseHeadersJsonChange}
                     onValidationChange={responseHeadersValidation.onValidationChange}
-                    syncKey={`${route.id}:response:headers`}
+                    syncKey={`${route.id}:${activeResponse.id}:response:headers`}
                     minRows={8}
                   />
                 </EditorSectionCard>
@@ -601,7 +607,7 @@ const RouteDetailEditor = memo(function RouteDetailEditor({
                     value={activeResponse.body}
                     onChange={handleResponseBodyChange}
                     onValidationChange={responseBodyValidation.onValidationChange}
-                    syncKey={`${route.id}:response:body`}
+                    syncKey={`${route.id}:${activeResponse.id}:response:body`}
                     minRows={14}
                     placeholder={t.routes.responseBodyPlaceholder}
                     fillViewport

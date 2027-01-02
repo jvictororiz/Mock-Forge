@@ -64,11 +64,36 @@ describe('mirrorKeyboard', () => {
       .toEqual({ type: 'keycode', keycode: 31, metaState: 0x00010000 });
   });
 
-  it('releases keycode keys on keyup and ignores text keys', () => {
+  it('releases keycode keys on keyup regardless of modifier state', () => {
     expect(mirrorKeycodeForKeyUp(key({ key: 'Backspace', code: 'Backspace' })))
       .toBe(ANDROID_KEYCODE.DEL);
     expect(mirrorKeycodeForKeyUp(key({ key: 'a', code: 'KeyA', ctrlKey: true }))).toBe(29);
-    expect(mirrorKeycodeForKeyUp(key({ key: 'a', code: 'KeyA' }))).toBeNull();
+    // Ctrl released before the letter: the keyup must still map, or
+    // the key stays stuck down on the device. The panel only sends
+    // releases for keycodes it actually pressed.
+    expect(mirrorKeycodeForKeyUp(key({ key: 'a', code: 'KeyA' }))).toBe(29);
+    expect(mirrorKeycodeForKeyUp(key({ key: 'Dead', code: 'BracketLeft' }))).toBe(71);
+  });
+
+  it('maps F-keys, Ctrl+punctuation and Alt combos to keycodes', () => {
+    expect(mirrorKeyActionForKeyDown(key({ key: 'F1', code: 'F1' })))
+      .toEqual({ type: 'keycode', keycode: 131, metaState: 0 });
+    expect(mirrorKeyActionForKeyDown(key({ key: 'F12', code: 'F12' })))
+      .toEqual({ type: 'keycode', keycode: 142, metaState: 0 });
+    expect(mirrorKeyActionForKeyDown(key({ key: '/', code: 'Slash', ctrlKey: true })))
+      .toEqual({ type: 'keycode', keycode: 76, metaState: META_CTRL_ON });
+    // Alt+A is a shortcut, not the letter "a" typed into the field.
+    expect(mirrorKeyActionForKeyDown(key({ key: 'a', code: 'KeyA', altKey: true })))
+      .toEqual({ type: 'keycode', keycode: 29, metaState: 0x00000002 });
+  });
+
+  it('treats AltGr as text and accepts emoji code points', () => {
+    // ABNT2 AltGr+2 = ², reported by Windows as Ctrl+Alt.
+    expect(mirrorKeyActionForKeyDown(
+      key({ key: '²', code: 'Digit2', ctrlKey: true, altKey: true, altGraph: true }),
+    )).toEqual({ type: 'text', text: '²' });
+    expect(mirrorKeyActionForKeyDown(key({ key: '😀', code: '' })))
+      .toEqual({ type: 'text', text: '😀' });
   });
 
   it('maps physical letter and digit codes', () => {
@@ -76,6 +101,8 @@ describe('mirrorKeyboard', () => {
     expect(androidKeycodeForCode('KeyZ')).toBe(54);
     expect(androidKeycodeForCode('Digit0')).toBe(7);
     expect(androidKeycodeForCode('Digit9')).toBe(16);
-    expect(androidKeycodeForCode('F1')).toBeNull();
+    expect(androidKeycodeForCode('F1')).toBe(131);
+    expect(androidKeycodeForCode('Numpad3')).toBe(147);
+    expect(androidKeycodeForCode('CapsLock')).toBeNull();
   });
 });

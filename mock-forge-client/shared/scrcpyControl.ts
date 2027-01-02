@@ -110,6 +110,31 @@ export function serializeInjectText(text: string): Uint8Array {
   return buf;
 }
 
+/**
+ * Split text into inject-text messages of at most MAX_INJECT_TEXT_BYTES
+ * UTF-8 bytes each, never splitting a multi-byte character. A single
+ * serializeInjectText silently truncates at 300 bytes, so pasting
+ * anything longer (a token, a JSON payload, an address) used to lose
+ * everything past the first ~300 bytes with no sign of it.
+ */
+export function serializeInjectTextChunks(text: string): Uint8Array[] {
+  const bytes = new TextEncoder().encode(text);
+  if (bytes.length === 0) return [];
+  const decoder = new TextDecoder();
+  const chunks: Uint8Array[] = [];
+  let start = 0;
+  while (start < bytes.length) {
+    let end = Math.min(start + MAX_INJECT_TEXT_BYTES, bytes.length);
+    // Back off to a UTF-8 boundary: continuation bytes are 10xxxxxx.
+    while (end > start && end < bytes.length && (bytes[end] & 0xc0) === 0x80) {
+      end -= 1;
+    }
+    chunks.push(serializeInjectText(decoder.decode(bytes.subarray(start, end))));
+    start = end;
+  }
+  return chunks;
+}
+
 export function serializeInjectTouch(input: ScrcpyTouchInput): Uint8Array {
   const buf = new Uint8Array(32);
   const view = new DataView(buf.buffer);
