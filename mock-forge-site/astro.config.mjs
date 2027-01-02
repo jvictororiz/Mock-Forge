@@ -2,6 +2,6 @@ import { defineConfig } from 'astro/config';
 
 export default defineConfig({
   output: 'static',
-  site: 'https://mockforge.app',
+  site: 'https://mock-forge-site.pages.dev',
   trailingSlash: 'never',
 });
