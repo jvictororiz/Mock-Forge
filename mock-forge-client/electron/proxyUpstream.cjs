@@ -5,6 +5,9 @@ const https = require('https');
 const {
   rewriteProxyRequest,
   shouldForwardRequestBody,
+  formatUpstreamAuthority,
+  stripHopByHopHeaders,
+  rewriteUpstreamLocation,
 } = require('./proxyRequestUtils.cjs');
 const { normalizeCapturedBody } = require('./proxyBodyUtils.cjs');
 const { TRAFFIC_BODY_CAPTURE_LIMIT } = require('./constants.cjs');
@@ -13,15 +16,14 @@ function headersToRecord(headers) {
   const result = {};
   for (const [key, value] of Object.entries(headers || {})) {
     if (value === undefined) continue;
-    result[key] = Array.isArray(value) ? value.join(', ') : String(value);
+    // Set-Cookie must never be comma-joined: Expires dates contain commas,
+    // so joining makes the captured value unparseable. Newline-join keeps
+    // each cookie intact for display.
+    result[key] = Array.isArray(value)
+      ? value.join(key.toLowerCase() === 'set-cookie' ? '\n' : ', ')
+      : String(value);
   }
   return result;
-}
-
-function readStream(stream, onData, onEnd) {
-  stream.on('data', onData);
-  stream.on('end', onEnd);
-  stream.on('error', onEnd);
 }
 
 function captureBodyChunk(chunks, sizeRef, limit, chunk) {
@@ -48,10 +50,11 @@ function forwardDirectUpstream(clientReq, clientRes, upstreamConfig, onComplete,
   const upstreamBasePath = upstreamConfig.basePath || '';
   const useHttps = upstreamConfig.scheme === 'HTTPS';
   const port = upstreamConfig.port || (useHttps ? 443 : 80);
+  const authority = formatUpstreamAuthority(upstreamHost, port, upstreamConfig.scheme);
 
   const { headers, path } = rewriteProxyRequest(
     clientReq,
-    upstreamHost,
+    authority,
     upstreamBasePath,
   );
 
@@ -59,33 +62,57 @@ function forwardDirectUpstream(clientReq, clientRes, upstreamConfig, onComplete,
   const startedAt = Date.now();
   const requestBodyChunks = [];
   let requestBody = '';
+  let completed = false;
+  let clientGone = false;
 
-  const proxyReq = requestModule.request(
-    {
-      hostname: upstreamHost,
-      port,
-      path,
-      method: clientReq.method,
-      headers,
-    },
-    (proxyRes) => {
-      const responseHeaders = headersToRecord(proxyRes.headers);
-      const responseBodyChunks = [];
-      const responseBodySize = { value: 0 };
-      let responseBodyTruncated = false;
+  const complete = (result) => {
+    if (completed) return;
+    completed = true;
+    onComplete?.(result);
+  };
 
-      monitor?.markHeadersSent(proxyRes.statusCode ?? 502);
-      clientRes.writeHead(proxyRes.statusCode ?? 502, proxyRes.headers);
+  let proxyReq;
+  try {
+    proxyReq = requestModule.request(
+      {
+        hostname: upstreamHost,
+        port,
+        path,
+        method: clientReq.method,
+        headers,
+        // Dev-tool parity with the MockServer forward path, which trusts
+        // self-signed upstream certificates: the same https://localhost
+        // backend must not work for mocked routes and 502 for passthrough.
+        // The upstream is explicitly configured by the user.
+        ...(useHttps ? { rejectUnauthorized: false } : {}),
+      },
+      (proxyRes) => {
+        const responseBodyChunks = [];
+        const responseBodySize = { value: 0 };
+        let responseBodyTruncated = false;
+        let responseEnded = false;
 
-      readStream(
-        proxyRes,
-        (chunk) => {
+        const responseHeaders = { ...proxyRes.headers };
+        stripHopByHopHeaders(responseHeaders);
+        rewriteUpstreamLocation(responseHeaders, upstreamConfig);
+        const capturedHeaders = headersToRecord(responseHeaders);
+
+        monitor?.markHeadersSent(proxyRes.statusCode ?? 502);
+        clientRes.writeHead(proxyRes.statusCode ?? 502, responseHeaders);
+
+        proxyRes.on('data', (chunk) => {
           const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
           monitor?.markUpstreamChunk(buffer.length);
-          if (monitor) {
-            monitor.writeToClient(buffer);
-          } else {
-            clientRes.write(buffer);
+          const flushed = monitor
+            ? monitor.writeToClient(buffer)
+            : clientRes.write(buffer);
+          // Backpressure: a slow client must pause the upstream instead
+          // of buffering an unbounded response in proxy memory.
+          if (flushed === false && !clientGone) {
+            proxyRes.pause();
+            clientRes.once('drain', () => {
+              if (!responseEnded) proxyRes.resume();
+            });
           }
           if (captureBodyChunk(
             responseBodyChunks,
@@ -95,15 +122,17 @@ function forwardDirectUpstream(clientReq, clientRes, upstreamConfig, onComplete,
           )) {
             responseBodyTruncated = true;
           }
-        },
-        () => {
-          const complete = () => {
+        });
+
+        proxyRes.on('end', () => {
+          responseEnded = true;
+          const finish = () => {
             if (!clientRes.writableEnded && !clientRes.destroyed) {
               clientRes.end();
             }
             const rawBody = Buffer.concat(responseBodyChunks);
-            const normalized = normalizeCapturedBody(rawBody, responseHeaders);
-            onComplete?.({
+            const normalized = normalizeCapturedBody(rawBody, capturedHeaders);
+            complete({
               durationMs: Date.now() - startedAt,
               responseStatus: proxyRes.statusCode,
               responseHeaders: normalized.headers,
@@ -116,24 +145,90 @@ function forwardDirectUpstream(clientReq, clientRes, upstreamConfig, onComplete,
 
           monitor?.markUpstreamComplete(proxyRes.statusCode ?? 502);
           if (monitor?.finishWhenDrained) {
-            monitor.finishWhenDrained(complete);
+            monitor.finishWhenDrained(finish);
           } else {
-            complete();
+            finish();
           }
-        },
-      );
-    },
-  );
+        });
+
+        // A reset mid-body is NOT a successful truncated response: destroy
+        // the client socket so it cannot mistake a partial chunked body
+        // for a complete one, and record the failure as such.
+        const onResponseError = (err) => {
+          if (responseEnded) return;
+          responseEnded = true;
+          // Upstream failed, not the client: don't let the disconnect
+          // monitor misreport this as a client disconnect.
+          monitor?.markUpstreamComplete(proxyRes.statusCode ?? 502);
+          if (!clientRes.destroyed) clientRes.destroy();
+          const rawBody = Buffer.concat(responseBodyChunks);
+          const normalized = normalizeCapturedBody(rawBody, capturedHeaders);
+          complete({
+            durationMs: Date.now() - startedAt,
+            responseStatus: proxyRes.statusCode,
+            responseHeaders: normalized.headers,
+            responseBody: normalized.body,
+            responseBodyTruncated,
+            responseReason: proxyRes.statusMessage,
+            requestBody,
+            connectionFailed: true,
+            clientDisconnected: clientGone,
+            errorMessage: clientGone
+              ? 'Client disconnected during response'
+              : (err?.message || 'Upstream connection lost during response'),
+          });
+        };
+        proxyRes.on('error', onResponseError);
+        proxyRes.on('aborted', () => onResponseError(new Error('Upstream aborted the response')));
+      },
+    );
+  } catch (err) {
+    if (!clientRes.headersSent && !clientRes.destroyed) {
+      clientRes.writeHead(502, { 'Content-Type': 'text/plain' });
+      clientRes.end(`MockForge proxy could not reach upstream: ${err.message}`);
+    }
+    complete({
+      durationMs: Date.now() - startedAt,
+      responseStatus: 502,
+      responseBody: err.message,
+      requestBody,
+      connectionFailed: true,
+      errorMessage: err.message,
+    });
+    return;
+  }
+
+  // Client went away (app killed, timeout, navigation): abort the upstream
+  // request instead of leaving a hung socket, a forever-pending traffic
+  // record, and an active-connection count that never drains. This is
+  // also what bounds a hung upstream — by the client's own timeout.
+  const onClientClose = () => {
+    if (completed || clientRes.writableEnded) return;
+    clientGone = true;
+    proxyReq.destroy(new Error('Client disconnected'));
+  };
+  clientRes.on('close', onClientClose);
 
   proxyReq.on('error', (err) => {
-    const headersAlreadySent = clientRes.headersSent;
-    if (!headersAlreadySent) {
-      clientRes.writeHead(502, { 'Content-Type': 'text/plain' });
-      clientRes.end('MockForge proxy could not reach upstream');
-    } else {
-      clientRes.end();
+    if (clientGone) {
+      complete({
+        durationMs: Date.now() - startedAt,
+        responseBody: err.message,
+        requestBody,
+        connectionFailed: true,
+        clientDisconnected: true,
+        errorMessage: 'Client disconnected before upstream responded',
+      });
+      return;
     }
-    onComplete?.({
+    const headersAlreadySent = clientRes.headersSent;
+    if (!headersAlreadySent && !clientRes.destroyed) {
+      clientRes.writeHead(502, { 'Content-Type': 'text/plain' });
+      clientRes.end(`MockForge proxy could not reach upstream: ${err.message}`);
+    } else if (!clientRes.destroyed) {
+      clientRes.destroy();
+    }
+    complete({
       durationMs: Date.now() - startedAt,
       responseStatus: headersAlreadySent ? undefined : 502,
       responseBody: err.message,
@@ -143,25 +238,32 @@ function forwardDirectUpstream(clientReq, clientRes, upstreamConfig, onComplete,
     });
   });
 
-  if (shouldForwardRequestBody(clientReq.method)) {
+  if (shouldForwardRequestBody(clientReq.method, clientReq.headers)) {
     const requestBodySize = { value: 0 };
-    readStream(
-      clientReq,
-      (chunk) => {
-        captureBodyChunk(
-          requestBodyChunks,
-          requestBodySize,
-          TRAFFIC_BODY_CAPTURE_LIMIT,
-          chunk,
-        );
-        proxyReq.write(chunk);
-      },
-      () => {
-        requestBody = Buffer.concat(requestBodyChunks).toString('utf8');
-        proxyReq.end();
-      },
-    );
+    clientReq.on('data', (chunk) => {
+      captureBodyChunk(
+        requestBodyChunks,
+        requestBodySize,
+        TRAFFIC_BODY_CAPTURE_LIMIT,
+        chunk,
+      );
+      if (!proxyReq.write(chunk)) {
+        clientReq.pause();
+        proxyReq.once('drain', () => clientReq.resume());
+      }
+    });
+    clientReq.on('end', () => {
+      requestBody = Buffer.concat(requestBodyChunks).toString('utf8');
+      proxyReq.end();
+    });
+    clientReq.on('error', (err) => {
+      // Do not silently end() a truncated upload as if it were complete.
+      proxyReq.destroy(err);
+    });
   } else {
+    // Drain any body we are not forwarding (HEAD/TRACE) so the keep-alive
+    // connection stays parseable for the next request.
+    clientReq.resume();
     proxyReq.end();
   }
 }

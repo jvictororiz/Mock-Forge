@@ -76,7 +76,9 @@ export async function applyAppUpdate(
   prepareToReplace?: () => Promise<void>,
   locale?: string,
 ): Promise<{ success: boolean; error?: string; openedReleasePage?: boolean }> {
-  const info = lastCheck ?? await checkForAppUpdate();
+  // Revalidate when the last check errored or found nothing: a
+  // transient failure must not stick to the Apply button forever.
+  const info = lastCheck?.available ? lastCheck : await checkForAppUpdate();
   if (info.error) {
     return { success: false, error: info.error };
   }

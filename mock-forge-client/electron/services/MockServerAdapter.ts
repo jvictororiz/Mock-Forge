@@ -27,9 +27,12 @@ import { prettifyJsonIfPossible } from '../../shared/jsonFormat';
 import { applyResponseTemplating, containsResponseTemplates } from '../../shared/responseTemplating';
 import { parseJsonBody, pickPaths } from '../../shared/jsonMergeUtils';
 import {
+  sanitizeOverrideHeaders,
   shouldProxyApplyBodyMerge,
   type ProxyRequestMockRoute,
 } from '../../shared/requestOverrideApply';
+import { formatUpstreamAuthority } from '../../shared/proxyRequestUtils';
+import { setOwnProperty } from '../../shared/jsonMergeUtils';
 import {
   endpointHasActiveResponseMock,
   findComplementaryRouteForMock,
@@ -43,7 +46,10 @@ import { fromMockServerPathPattern, toMockServerPathPattern } from '../../shared
 
 function headersToMockServer(headers: Record<string, string>): Record<string, string[]> {
   const result: Record<string, string[]> = {};
-  for (const [key, value] of Object.entries(headers)) {
+  // Drop CRLF/invalid entries: MockServer silently mangles them
+  // ("b\r\nInjected: 1" becomes "bInjected: 1"), which is worse than
+  // the header simply being absent.
+  for (const [key, value] of Object.entries(sanitizeOverrideHeaders(headers))) {
     result[key] = [value];
   }
   return result;
@@ -82,13 +88,18 @@ function buildHttpRequest(route: Route, matchRules?: MatchRule[]): Record<string
           const parts = rule.key.split('.').filter(Boolean);
           let cursor: Record<string, unknown> = json;
           for (const part of parts.slice(0, -1)) {
-            const next = cursor[part];
-            cursor[part] = next && typeof next === 'object' && !Array.isArray(next)
+            // Own properties only: a rule key like
+            // "__proto__.polluted" must shadow, never traverse into
+            // Object.prototype.
+            const next = Object.prototype.hasOwnProperty.call(cursor, part)
+              ? cursor[part]
+              : undefined;
+            setOwnProperty(cursor, part, next && typeof next === 'object' && !Array.isArray(next)
               ? { ...(next as Record<string, unknown>) }
-              : {};
+              : {});
             cursor = cursor[part] as Record<string, unknown>;
           }
-          if (parts.length > 0) cursor[parts[parts.length - 1]] = rule.value;
+          if (parts.length > 0) setOwnProperty(cursor, parts[parts.length - 1], rule.value);
           httpRequest.body = {
             type: 'JSON',
             json,
@@ -107,6 +118,13 @@ function buildHttpRequest(route: Route, matchRules?: MatchRule[]): Record<string
   }
 
   return httpRequest;
+}
+
+function normalizeDelayMs(delayMs: number | undefined): number | undefined {
+  if (typeof delayMs !== 'number' || !Number.isFinite(delayMs) || delayMs <= 0) {
+    return undefined;
+  }
+  return Math.min(Math.round(delayMs), 60 * 60 * 1000);
 }
 
 // MockServer 9 rejects expectations whose statusCode is outside 100-999.
@@ -130,8 +148,9 @@ function buildStaticHttpResponse(response: MockResponse): Record<string, unknown
     httpResponse.body = parsed;
   }
 
-  if (response.delayMs) {
-    httpResponse.delay = { timeUnit: 'MILLISECONDS', value: response.delayMs };
+  const delayMs = normalizeDelayMs(response.delayMs);
+  if (delayMs) {
+    httpResponse.delay = { timeUnit: 'MILLISECONDS', value: delayMs };
   }
 
   return httpResponse;
@@ -153,8 +172,9 @@ function buildTemplatedHttpResponse(response: MockResponse): Record<string, unkn
     templatePayload.body = parsed;
   }
 
-  if (response.delayMs) {
-    templatePayload.delay = { timeUnit: 'MILLISECONDS', value: response.delayMs };
+  const delayMs = normalizeDelayMs(response.delayMs);
+  if (delayMs) {
+    templatePayload.delay = { timeUnit: 'MILLISECONDS', value: delayMs };
   }
 
   return {
@@ -239,7 +259,7 @@ function buildOverrideHeaders(
     headers = { ...source };
   }
 
-  headers.Host = upstream.host;
+  headers.Host = formatUpstreamAuthority(upstream.host, upstream.port, upstream.scheme);
   return headersToMockServer(headers);
 }
 
@@ -486,16 +506,35 @@ export function environmentToProxyRequestMocks(env: Environment): ProxyRequestMo
 export function environmentToExpectations(env: Environment): MockServerExpectation[] {
   const upstream = resolveUpstream(env);
   const enabledRoutes = env.routes.filter(isRouteEnabled);
-  return enabledRoutes
+  const expectations = enabledRoutes
     .flatMap((route) => routeToExpectations(route, upstream, env.routes))
     .filter(isValidExpectation);
+
+  // Duplicate route ids (hand-edited/imported environments) would produce
+  // duplicate expectation ids, and MockServer keeps only the last PUT —
+  // silently killing the other route's mock. Suffix duplicates so every
+  // expectation survives; priority decides which one answers.
+  const seen = new Map<string, number>();
+  for (const expectation of expectations) {
+    if (!expectation.id) continue;
+    const count = seen.get(expectation.id) ?? 0;
+    seen.set(expectation.id, count + 1);
+    if (count > 0) {
+      expectation.id = `${expectation.id}-dup${count + 1}`;
+    }
+  }
+  return expectations;
 }
 
 function mockServerHeadersToRecord(headers: Record<string, string[]> | undefined): Record<string, string> {
   if (!headers) return {};
   const result: Record<string, string> = {};
   for (const [key, values] of Object.entries(headers)) {
-    result[key] = Array.isArray(values) ? values[0] : String(values);
+    // Keep every value (dropping all but the first lost Set-Cookie
+    // headers); Set-Cookie joins with newline since Expires has commas.
+    result[key] = Array.isArray(values)
+      ? values.join(key.toLowerCase() === 'set-cookie' ? '\n' : ', ')
+      : String(values);
   }
   return result;
 }
@@ -620,7 +659,23 @@ export class MockServerAdapter {
     expectations: MockServerExpectation[],
     options?: { clearLog?: boolean },
   ): Promise<void> {
-    await fetch(`${this.baseUrl}/mockserver/clear?type=EXPECTATIONS`, { method: 'PUT' });
+    // Non-destructive sync: PUT the new set first (same-id expectations
+    // replace in place), then clear only the ids that disappeared.
+    // Clear-then-re-add left a window with zero mocks on every edit
+    // (in-flight app requests 404) and, when one expectation was
+    // rejected, wiped every other mock and left a partial set behind.
+    const allHaveIds = expectations.every((exp) => !!exp.id);
+    let staleIds: string[] = [];
+    if (allHaveIds) {
+      const active = await this.getActiveExpectations().catch(() => []);
+      const nextIds = new Set(expectations.map((exp) => exp.id));
+      staleIds = active
+        .map((exp) => exp.id)
+        .filter((id): id is string => !!id && !nextIds.has(id));
+    } else {
+      await fetch(`${this.baseUrl}/mockserver/clear?type=EXPECTATIONS`, { method: 'PUT' });
+    }
+
     for (const exp of expectations) {
       const res = await this.request('/mockserver/expectation', exp);
       if (!res.ok) {
@@ -628,6 +683,10 @@ export class MockServerAdapter {
         const label = exp.id || String(exp.httpRequest?.path || 'unknown');
         throw new Error(`Failed to sync expectation "${label}": ${detail.slice(0, 200)}`);
       }
+    }
+
+    for (const id of staleIds) {
+      await this.request('/mockserver/clear', { id });
     }
     if (options?.clearLog) {
       await this.clearRequestLog();
@@ -643,7 +702,9 @@ export class MockServerAdapter {
     options?: { clearLog?: boolean; force?: boolean },
   ): Promise<void> {
     const expectations = environmentToExpectations(env);
-    const hash = JSON.stringify(expectations);
+    // Include the target: the same expectations synced to a different
+    // MockServer (port change/restart) are not "already synced".
+    const hash = `${this.baseUrl}\n${JSON.stringify(expectations)}`;
     if (!options?.force && !options?.clearLog && hash === lastSyncedExpectationsHash) {
       return;
     }

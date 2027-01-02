@@ -41,6 +41,14 @@ class AdbPairingService {
   private pairedHost: string | null = null;
   private connectDeadline = 0;
   private busy = false;
+  /**
+   * Bumped by start/stop/pairManual. adb calls take seconds; without
+   * this, stopping (closing the card) or restarting (new QR) while a
+   * pair/connect was in flight let the stale completion emit
+   * connecting/connected afterwards and clobber the new session —
+   * including pairing a phone the user had just cancelled.
+   */
+  private generation = 0;
 
   onStatus(listener: StatusListener): void {
     this.listener = listener;
@@ -51,6 +59,7 @@ class AdbPairingService {
   }
 
   start(): AdbPairingStatus {
+    this.generation += 1;
     this.stopTimer();
     this.serviceName = `mockforge-${randomToken(6, secureRandom)}`;
     this.password = randomToken(10, secureRandom);
@@ -67,6 +76,7 @@ class AdbPairingService {
   }
 
   stop(): { success: boolean } {
+    this.generation += 1;
     this.stopTimer();
     this.phase = 'idle';
     return { success: true };
@@ -96,9 +106,11 @@ class AdbPairingService {
       });
       return;
     }
+    const generation = this.generation;
     this.busy = true;
     try {
       const mdns = await runAdb(['mdns', 'services'], 8_000);
+      if (generation !== this.generation) return;
       const services = parseMdnsServices(mdns.output);
 
       if (this.phase === 'waiting') {
@@ -110,6 +122,7 @@ class AdbPairingService {
           ['pair', `${pairing.host}:${pairing.port}`, this.password],
           20_000,
         );
+        if (generation !== this.generation) return;
         if (!/successfully paired/i.test(result.output)) {
           this.finish({ state: 'error', error: result.output || 'Pairing failed' });
           return;
@@ -126,6 +139,7 @@ class AdbPairingService {
         if (!connect) return;
         const address = `${connect.host}:${connect.port}`;
         const result = await runAdb(['connect', address], 20_000);
+        if (generation !== this.generation) return;
         if (/connected to|already connected/i.test(result.output)) {
           this.finish({ state: 'connected', deviceId: address });
         } else {
@@ -140,13 +154,22 @@ class AdbPairingService {
   /** Manual fallback: "Pair device with pairing code" shows host:port + 6-digit code. */
   async pairManual(hostPort: string, code: string): Promise<AdbPairingStatus> {
     const target = hostPort.trim();
-    if (!/^[\w.-]+:\d+$/.test(target)) {
+    const port = Number(target.split(':').at(-1));
+    if (!/^[\w.-]+:\d+$/.test(target) || port < 1 || port > 65535) {
       return { state: 'error', error: 'Use the IP address and port shown on the phone, like 192.168.1.10:37123' };
     }
+    if (!/^\d{6}$/.test(code.trim())) {
+      return { state: 'error', error: 'Use the 6-digit pairing code shown on the phone' };
+    }
+    this.generation += 1;
+    const generation = this.generation;
     this.stopTimer();
     this.phase = 'pairing';
     this.emit({ state: 'pairing' });
     const pairResult = await runAdb(['pair', target, code.trim()], 20_000);
+    if (generation !== this.generation) {
+      return { state: 'error', error: 'Pairing cancelled' };
+    }
     if (!/successfully paired/i.test(pairResult.output)) {
       const status: AdbPairingStatus = { state: 'error', error: pairResult.output || 'Pairing failed' };
       this.emit(status);

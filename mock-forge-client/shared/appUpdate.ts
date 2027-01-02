@@ -403,6 +403,10 @@ export function compareVersions(left: string, right: string): number {
     if (a[i] > b[i]) return 1;
     if (a[i] < b[i]) return -1;
   }
+  // Same x.y.z: a prerelease (0.9.3-beta) is older than the release.
+  const aPre = /-/.test(stripVersionPrefix(left));
+  const bPre = /-/.test(stripVersionPrefix(right));
+  if (aPre !== bPre) return aPre ? -1 : 1;
   return 0;
 }
 

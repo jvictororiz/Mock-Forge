@@ -41,23 +41,30 @@ export function decodeHttpBody(buffer: Buffer, contentEncoding?: string): string
   }
 }
 
+// Captured bodies are capped at 2 MB compressed, but a gzip bomb expands
+// ~1000x: decoding unbounded, synchronously, in the proxy would freeze or
+// OOM it on one hostile/broken upstream response. Anything past this is
+// far beyond what traffic capture displays anyway; decodeHttpBody then
+// falls back to the raw bytes.
+const MAX_DECODED_BODY_BYTES = 16 * 1024 * 1024;
+
 function decodeGzip(buffer: Buffer): Buffer {
   // Lazy import keeps vitest/browser bundles from pulling zlib unless needed.
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const zlib = require('zlib') as typeof import('zlib');
-  return zlib.gunzipSync(buffer);
+  return zlib.gunzipSync(buffer, { maxOutputLength: MAX_DECODED_BODY_BYTES });
 }
 
 function decodeDeflate(buffer: Buffer): Buffer {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const zlib = require('zlib') as typeof import('zlib');
-  return zlib.inflateSync(buffer);
+  return zlib.inflateSync(buffer, { maxOutputLength: MAX_DECODED_BODY_BYTES });
 }
 
 function decodeBrotli(buffer: Buffer): Buffer {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const zlib = require('zlib') as typeof import('zlib');
-  return zlib.brotliDecompressSync(buffer);
+  return zlib.brotliDecompressSync(buffer, { maxOutputLength: MAX_DECODED_BODY_BYTES });
 }
 
 export function stripContentEncodingHeaders(headers: Record<string, string>): Record<string, string> {

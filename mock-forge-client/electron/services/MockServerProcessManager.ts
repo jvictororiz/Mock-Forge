@@ -110,7 +110,12 @@ export class MockServerProcessManager {
         javaExecutable,
         [
           '-Djava.net.preferIPv4Stack=true',
-          '-Dmockserver.localBoundIP=0.0.0.0',
+          // Loopback only: the Node proxy (0.0.0.0, for phones/emulators)
+          // is the LAN-facing entry point. MockServer's own port exposes
+          // its unauthenticated admin API (clear/replace expectations,
+          // retrieve recorded requests with Authorization headers), so it
+          // must never be reachable from the LAN directly.
+          '-Dmockserver.localBoundIP=127.0.0.1',
           '-jar', jarPath,
           '-serverPort', String(port),
         ],

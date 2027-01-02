@@ -2,10 +2,17 @@
 'use strict';
 
 const http = require('http');
+const net = require('net');
+const tls = require('tls');
 const { randomUUID } = require('crypto');
 const {
   rewriteProxyRequest,
   shouldForwardRequestBody,
+  formatUpstreamAuthority,
+  stripHopByHopHeaders,
+  rewriteUpstreamLocation,
+  normalizeProxyRequestUrl,
+  joinUpstreamPath,
 } = require('./proxyRequestUtils.cjs');
 const {
   applyBodyOverride,
@@ -34,13 +41,47 @@ const {
 // The modules above (except proxyUpstream/proxyClientMonitor) are generated
 // from shared/ by scripts/build-proxy.js — edit the TypeScript sources.
 
+// Intercepted requests are buffered whole (override merge + MockServer
+// retry), so an unbounded body is an unbounded memory allocation any LAN
+// client can trigger. 64 MB is far above API payloads this tool mocks;
+// larger uploads belong on the streaming passthrough path.
+const MAX_INTERCEPTED_BODY_BYTES = 64 * 1024 * 1024;
+
 function readRequestBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
-    req.on('data', (chunk) => chunks.push(chunk));
-    req.on('end', () => resolve(Buffer.concat(chunks)));
+    let total = 0;
+    let tooLarge = false;
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > MAX_INTERCEPTED_BODY_BYTES) {
+        // Stop buffering but keep draining: destroying the socket here
+        // would prevent the client from ever seeing the 413.
+        tooLarge = true;
+        chunks.length = 0;
+        return;
+      }
+      if (!tooLarge) chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (tooLarge) {
+        const err = new Error(
+          `Request body exceeds ${MAX_INTERCEPTED_BODY_BYTES} bytes for a mocked route`,
+        );
+        err.code = 'MOCKFORGE_BODY_TOO_LARGE';
+        reject(err);
+        return;
+      }
+      resolve(Buffer.concat(chunks));
+    });
     req.on('error', reject);
   });
+}
+
+function isLoopbackAddress(address) {
+  return address === '127.0.0.1'
+    || address === '::1'
+    || address === '::ffff:127.0.0.1';
 }
 const SHUTDOWN_GRACE_MS = 5000;
 const MOCKSERVER_RETRY_ATTEMPTS = 3;
@@ -252,15 +293,24 @@ function handleMockServerProxyResponse(proxyRes, clientRes, meta, monitor, relea
   const responseBodyChunks = [];
   const responseBodySize = { value: 0 };
   let responseBodyTruncated = false;
-  const responseHeaders = headersToRecord(proxyRes.headers);
+  let responseEnded = false;
+  const forwardedHeaders = { ...proxyRes.headers };
+  stripHopByHopHeaders(forwardedHeaders);
+  rewriteUpstreamLocation(forwardedHeaders, upstreamConfig);
+  const responseHeaders = headersToRecord(forwardedHeaders);
 
   monitor.markHeadersSent(proxyRes.statusCode ?? 502);
-  clientRes.writeHead(proxyRes.statusCode ?? 502, proxyRes.headers);
+  clientRes.writeHead(proxyRes.statusCode ?? 502, forwardedHeaders);
 
   proxyRes.on('data', (chunk) => {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     monitor.markUpstreamChunk(buffer.length);
-    monitor.writeToClient(buffer);
+    if (monitor.writeToClient(buffer) === false && !clientRes.destroyed) {
+      proxyRes.pause();
+      clientRes.once('drain', () => {
+        if (!responseEnded) proxyRes.resume();
+      });
+    }
     if (captureBodyChunk(
       responseBodyChunks,
       responseBodySize,
@@ -327,6 +377,7 @@ function handleMockServerProxyResponse(proxyRes, clientRes, meta, monitor, relea
   };
 
   proxyRes.on('end', () => {
+    responseEnded = true;
     monitor.markUpstreamComplete(proxyRes.statusCode ?? 502);
     monitor.finishWhenDrained(() => {
       if (!clientRes.writableEnded && !clientRes.destroyed) {
@@ -337,23 +388,27 @@ function handleMockServerProxyResponse(proxyRes, clientRes, meta, monitor, relea
   });
 
   proxyRes.on('error', (err) => {
+    if (responseEnded) return;
+    responseEnded = true;
+    monitor.markUpstreamComplete(proxyRes.statusCode ?? 502);
     releaseOnce();
-    if (!clientRes.headersSent) {
+    if (!clientRes.headersSent && !clientRes.destroyed) {
       clientRes.writeHead(502, { 'Content-Type': 'text/plain' });
       clientRes.end('MockForge proxy could not read MockServer response');
-      sendFailedTrafficRecord(
-        meta,
-        err?.message || 'MockServer response stream error',
-        'mockserver_unreachable',
-      );
-    } else {
-      clientRes.end();
-      sendFailedTrafficRecord(
-        meta,
-        err?.message || 'MockServer response stream closed unexpectedly',
-        'mockserver_unreachable',
-      );
+    } else if (!clientRes.destroyed) {
+      // Destroy, don't end(): a gracefully ended partial chunked body
+      // looks like a complete response to the client.
+      clientRes.destroy();
     }
+    sendFailedTrafficRecord(
+      meta,
+      err?.message || 'MockServer response stream closed unexpectedly',
+      'mockserver_unreachable',
+    );
+  });
+
+  proxyRes.on('aborted', () => {
+    proxyRes.emit('error', new Error('MockServer aborted the response'));
   });
 }
 
@@ -366,10 +421,12 @@ function getClientIp(clientReq) {
 }
 
 function forwardToMockServer(clientReq, clientRes, requestId, startedAt, clientIp, userAgent, releaseOnce) {
-  const upstreamHost = upstreamConfig?.host || null;
+  const upstreamAuthority = upstreamConfig?.host
+    ? formatUpstreamAuthority(upstreamConfig.host, upstreamConfig.port, upstreamConfig.scheme)
+    : null;
   const upstreamBasePath = upstreamConfig?.basePath || '';
   const method = clientReq.method || 'GET';
-  const url = clientReq.url || '/';
+  const url = normalizeProxyRequestUrl(clientReq.url || '/');
   const requestPath = url.split('?')[0] || '/';
   const monitor = attachClientDisconnectMonitor(clientReq, clientRes, {
     requestId,
@@ -412,8 +469,8 @@ function forwardToMockServer(clientReq, clientRes, requestId, startedAt, clientI
     });
     const requestOverride = mockRoute?.requestOverride;
     const { headers, path } = rewriteProxyRequest(
-      clientReq,
-      upstreamHost,
+      { method, url, headers: clientReq.headers },
+      upstreamAuthority,
       upstreamBasePath,
     );
 
@@ -422,18 +479,43 @@ function forwardToMockServer(clientReq, clientRes, requestId, startedAt, clientI
 
     if (requestOverride) {
       if (shouldProxyApplyBodyOverride(requestOverride)) {
-        finalBody = Buffer.from(
-          applyBodyOverride(finalBody.toString('utf8'), requestOverride),
-          'utf8',
-        );
+        if (requestOverride.bodyMode === 'merge') {
+          // Merge is a JSON-text operation. Running a binary/non-JSON body
+          // through a lossy utf8 round-trip would corrupt it even though
+          // the merge then decides to change nothing — keep the original
+          // bytes unless the body really is JSON.
+          const text = finalBody.toString('utf8');
+          let isJson = false;
+          try {
+            JSON.parse(text);
+            isJson = true;
+          } catch {
+            isJson = false;
+          }
+          if (isJson) {
+            finalBody = Buffer.from(applyBodyOverride(text, requestOverride), 'utf8');
+          }
+        } else {
+          finalBody = Buffer.from(
+            applyBodyOverride(finalBody.toString('utf8'), requestOverride),
+            'utf8',
+          );
+        }
       }
-      finalHeaders = applyHeadersOverride(finalHeaders, requestOverride, upstreamHost);
+      finalHeaders = applyHeadersOverride(finalHeaders, requestOverride, upstreamAuthority);
     }
 
     finalHeaders['x-mockforge-request-id'] = requestId;
     applyClientMetadataHeaders(finalHeaders, clientIp, userAgent);
 
-    if (finalBody.length > 0) {
+    // Always reconcile Content-Length with the bytes actually sent: a
+    // stale length (body dropped/replaced) makes MockServer wait for
+    // bytes that never arrive, hanging the request.
+    if (
+      finalBody.length > 0
+      || headerValue(finalHeaders, 'content-length') !== undefined
+    ) {
+      delete finalHeaders['Content-Length'];
       finalHeaders['content-length'] = String(finalBody.length);
       delete finalHeaders['transfer-encoding'];
       delete finalHeaders['Transfer-Encoding'];
@@ -462,37 +544,52 @@ function forwardToMockServer(clientReq, clientRes, requestId, startedAt, clientI
 
     let attempt = 0;
 
+    let clientGone = false;
+    let activeProxyReq = null;
+
     const handleProxyError = (err) => {
       releaseOnce();
-      if (!clientRes.headersSent) {
+      if (clientGone) {
+        sendFailedTrafficRecord(
+          trafficMeta,
+          'Client disconnected before MockServer responded',
+          'client_disconnect',
+        );
+        return;
+      }
+      if (!clientRes.headersSent && !clientRes.destroyed) {
         clientRes.writeHead(502, { 'Content-Type': 'text/plain' });
         clientRes.end('MockForge proxy could not reach MockServer');
-        sendFailedTrafficRecord(
-          trafficMeta,
-          err?.message || 'Could not reach MockServer',
-          'mockserver_unreachable',
-        );
-      } else {
-        clientRes.end();
-        sendFailedTrafficRecord(
-          trafficMeta,
-          err?.message || 'MockServer connection lost during request',
-          'mockserver_unreachable',
-        );
+      } else if (!clientRes.destroyed) {
+        clientRes.destroy();
       }
+      sendFailedTrafficRecord(
+        trafficMeta,
+        err?.message || 'Could not reach MockServer',
+        'mockserver_unreachable',
+      );
     };
 
     const dispatch = () => {
       attempt += 1;
-      const proxyReq = http.request(
-        requestOptions,
-        (proxyRes) => {
-          handleMockServerProxyResponse(proxyRes, clientRes, trafficMeta, monitor, releaseOnce);
-        },
-      );
+      let proxyReq;
+      try {
+        proxyReq = http.request(
+          requestOptions,
+          (proxyRes) => {
+            handleMockServerProxyResponse(proxyRes, clientRes, trafficMeta, monitor, releaseOnce);
+          },
+        );
+      } catch (err) {
+        // e.g. an invalid header that slipped past sanitization: fail
+        // this request, never crash the proxy process for everyone.
+        handleProxyError(err);
+        return;
+      }
+      activeProxyReq = proxyReq;
 
       proxyReq.on('error', (err) => {
-        if (!clientRes.headersSent && attempt < MOCKSERVER_RETRY_ATTEMPTS) {
+        if (!clientGone && !clientRes.headersSent && attempt < MOCKSERVER_RETRY_ATTEMPTS) {
           setTimeout(dispatch, MOCKSERVER_RETRY_DELAY_MS);
           return;
         }
@@ -506,10 +603,19 @@ function forwardToMockServer(clientReq, clientRes, requestId, startedAt, clientI
       }
     };
 
+    // Client disconnect while MockServer/upstream is still thinking
+    // (delayed mock, hung forward): abort instead of leaking the socket
+    // and a forever-pending traffic record.
+    clientRes.on('close', () => {
+      if (clientRes.writableEnded) return;
+      clientGone = true;
+      activeProxyReq?.destroy(new Error('Client disconnected'));
+    });
+
     dispatch();
   };
 
-  if (shouldForwardRequestBody(method)) {
+  if (shouldForwardRequestBody(method, clientReq.headers)) {
     readRequestBody(clientReq)
       .then((bodyBuffer) => {
         startForward(bodyBuffer);
@@ -517,24 +623,25 @@ function forwardToMockServer(clientReq, clientRes, requestId, startedAt, clientI
       .catch((err) => {
         releaseOnce();
         const trafficMeta = buildTrafficMeta();
-        if (!clientRes.headersSent) {
-          clientRes.writeHead(400, { 'Content-Type': 'text/plain' });
-          clientRes.end('MockForge proxy could not read request body');
-          sendFailedTrafficRecord(
-            trafficMeta,
-            err?.message || 'Could not read request body',
-          );
-        } else {
-          clientRes.end();
-          sendFailedTrafficRecord(
-            trafficMeta,
-            err?.message || 'Request body stream closed unexpectedly',
-          );
+        const tooLarge = err?.code === 'MOCKFORGE_BODY_TOO_LARGE';
+        if (!clientRes.headersSent && !clientRes.destroyed) {
+          clientRes.writeHead(tooLarge ? 413 : 400, { 'Content-Type': 'text/plain' });
+          clientRes.end(tooLarge
+            ? 'MockForge proxy: request body too large for a mocked route'
+            : 'MockForge proxy could not read request body');
+        } else if (!clientRes.destroyed) {
+          clientRes.destroy();
         }
+        sendFailedTrafficRecord(
+          trafficMeta,
+          err?.message || 'Could not read request body',
+        );
       });
     return;
   }
 
+  // Drain a body we are not forwarding (HEAD/TRACE) for keep-alive reuse.
+  clientReq.resume();
   startForward(Buffer.alloc(0));
 }
 
@@ -558,7 +665,7 @@ function forward(clientReq, clientRes) {
   };
 
   requestCount += 1;
-  const url = clientReq.url || '/';
+  const url = normalizeProxyRequestUrl(clientReq.url || '/');
   const method = clientReq.method || 'GET';
   const requestHeaders = headersToRecord(clientReq.headers);
   const clientTraceId = headerValue(requestHeaders, MOCKFORGE_REQUEST_ID_HEADER);
@@ -587,6 +694,23 @@ function forward(clientReq, clientRes) {
   }
 
   const isControlPath = url.startsWith('/mockserver');
+  if (isControlPath && !isLoopbackAddress(clientReq.socket?.remoteAddress)) {
+    // The proxy binds 0.0.0.0 so phones/emulators can reach it, but the
+    // MockServer admin API (clear/replace expectations, retrieve recorded
+    // requests incl. Authorization headers) must not be reachable from
+    // the LAN through it. Local tooling keeps working via loopback.
+    releaseOnce();
+    clientRes.writeHead(403, { 'Content-Type': 'text/plain' });
+    clientRes.end('MockForge: MockServer control API is only available from localhost');
+    sendInstabilityLog({
+      category: 'proxy',
+      kind: 'connection_failed',
+      message: `Blocked non-loopback MockServer control request from ${clientIp}`,
+      correlationId: requestId,
+      details: { method, path: requestPath, clientIp, userAgent },
+    });
+    return;
+  }
   if (!isControlPath) {
     sendTrafficRecord({
       id: requestId,
@@ -648,7 +772,9 @@ function forward(clientReq, clientRes) {
         mockedResponse: false,
         forcedExecution: isForcedExecution(requestHeaders),
         connectionFailed,
-        instabilityKind: connectionFailed ? 'upstream_error' : instabilityFields.instabilityKind,
+        instabilityKind: connectionFailed
+          ? (result.clientDisconnected ? 'client_disconnect' : 'upstream_error')
+          : instabilityFields.instabilityKind,
         instabilityMessage: connectionFailed
           ? (result.errorMessage || 'Upstream connection failed')
           : instabilityFields.instabilityMessage,
@@ -674,6 +800,124 @@ function listenOn(host) {
         'MockForge only supports HTTP, not HTTPS.',
       );
       clientSocket.destroy();
+    });
+
+    // WebSocket (and other Upgrade) requests: without a handler Node
+    // leaves the socket hanging until the client times out. Tunnel
+    // passthrough upgrades to the upstream; mocked routes cannot be
+    // upgraded, so fail those fast and visibly instead.
+    server.on('upgrade', (clientReq, clientSocket, head) => {
+      const url = normalizeProxyRequestUrl(clientReq.url || '/');
+      const method = clientReq.method || 'GET';
+      const requestPath = url.split('?')[0] || '/';
+      const canPassthrough = upstreamConfig?.host && upstreamConfig?.scheme
+        && !url.startsWith('/mockserver')
+        && !shouldInterceptForMock(method, url, interceptRoutes);
+
+      if (shuttingDown || !canPassthrough) {
+        clientSocket.write(
+          'HTTP/1.1 501 Not Implemented\r\n' +
+          'Content-Type: text/plain\r\n' +
+          'Connection: close\r\n\r\n' +
+          'MockForge does not support protocol upgrades for mocked routes or without an upstream.',
+        );
+        clientSocket.destroy();
+        return;
+      }
+
+      const useHttps = upstreamConfig.scheme === 'HTTPS';
+      const port = upstreamConfig.port || (useHttps ? 443 : 80);
+      const authority = formatUpstreamAuthority(upstreamConfig.host, port, upstreamConfig.scheme);
+      const path = upstreamConfig.basePath
+        ? joinUpstreamPath(upstreamConfig.basePath, url)
+        : url;
+      const requestId = randomUUID();
+      const startedAt = Date.now();
+      const clientIp = getClientIp(clientReq);
+      const userAgent = clientReq.headers['user-agent'];
+
+      activeConnections += 1;
+      if (process.send) {
+        process.send({ type: 'active-connections', count: activeConnections });
+      }
+      let released = false;
+      const releaseOnce = () => {
+        if (released) return;
+        released = true;
+        releaseConnection();
+        sendTrafficRecord({
+          id: requestId,
+          timestamp: new Date(startedAt).toISOString(),
+          method,
+          path: requestPath,
+          headers: headersToRecord(clientReq.headers),
+          body: '',
+          clientIp,
+          userAgent,
+          durationMs: Date.now() - startedAt,
+          recordType: 'request',
+          pending: false,
+        });
+      };
+      sendTrafficRecord({
+        id: requestId,
+        timestamp: new Date(startedAt).toISOString(),
+        method,
+        path: requestPath,
+        headers: headersToRecord(clientReq.headers),
+        body: '',
+        clientIp,
+        userAgent,
+        pending: true,
+        durationMs: 0,
+        recordType: 'request',
+      });
+
+      const upstreamSocket = useHttps
+        ? tls.connect({ host: upstreamConfig.host, port, servername: upstreamConfig.host, rejectUnauthorized: false })
+        : net.connect({ host: upstreamConfig.host, port });
+
+      upstreamSocket.on('error', () => {
+        if (!clientSocket.destroyed) {
+          clientSocket.write(
+            'HTTP/1.1 502 Bad Gateway\r\n' +
+            'Content-Type: text/plain\r\n' +
+            'Connection: close\r\n\r\n' +
+            'MockForge proxy could not reach upstream',
+          );
+          clientSocket.destroy();
+        }
+        releaseOnce();
+      });
+      clientSocket.on('error', () => {
+        upstreamSocket.destroy();
+        releaseOnce();
+      });
+      clientSocket.on('close', () => {
+        upstreamSocket.destroy();
+        releaseOnce();
+      });
+      upstreamSocket.on('close', () => {
+        clientSocket.destroy();
+        releaseOnce();
+      });
+
+      const connectEvent = useHttps ? 'secureConnect' : 'connect';
+      upstreamSocket.on(connectEvent, () => {
+        const lines = [`${method} ${path} HTTP/1.1`];
+        for (let i = 0; i < clientReq.rawHeaders.length; i += 2) {
+          const name = clientReq.rawHeaders[i];
+          const lower = name.toLowerCase();
+          if (lower === 'host') continue;
+          if (lower.startsWith('x-mockforge-')) continue;
+          lines.push(`${name}: ${clientReq.rawHeaders[i + 1]}`);
+        }
+        lines.push(`Host: ${authority}`);
+        upstreamSocket.write(`${lines.join('\r\n')}\r\n\r\n`);
+        if (head?.length) upstreamSocket.write(head);
+        upstreamSocket.pipe(clientSocket);
+        clientSocket.pipe(upstreamSocket);
+      });
     });
 
     server.on('error', reject);

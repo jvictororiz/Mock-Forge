@@ -25,6 +25,9 @@ function readBridgeInfo(dataDir: string): McpBridgeInfo | null {
     if (!parsed || typeof parsed.port !== 'number' || typeof parsed.token !== 'string' || typeof parsed.pid !== 'number') {
       return null;
     }
+    if (!Number.isInteger(parsed.port) || parsed.port < 1 || parsed.port > 65535 || !parsed.token) {
+      return null;
+    }
     return { port: parsed.port, token: parsed.token, pid: parsed.pid };
   } catch {
     return null;

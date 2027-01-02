@@ -17,6 +17,8 @@ export interface MirrorKeyEventLike {
   altKey: boolean;
   shiftKey: boolean;
   repeat: boolean;
+  /** AltGr (ABNT2 third-level chars). Windows reports it as Ctrl+Alt. */
+  altGraph?: boolean;
 }
 
 export type MirrorKeyAction =
@@ -82,6 +84,27 @@ function metaStateFor(event: MirrorKeyEventLike): number {
  * shortcuts (Ctrl+A, Ctrl+C, ...) where the letter matters, not the
  * composed character. Returns null for keys without a plain mapping.
  */
+const CODE_KEYCODES: Record<string, number> = {
+  Comma: 55, // KEYCODE_COMMA
+  Period: 56, // KEYCODE_PERIOD
+  Grave: 68, // KEYCODE_GRAVE
+  Minus: 69, // KEYCODE_MINUS
+  Equal: 70, // KEYCODE_EQUALS
+  BracketLeft: 71, // KEYCODE_LEFT_BRACKET
+  BracketRight: 72, // KEYCODE_RIGHT_BRACKET
+  Backslash: 73, // KEYCODE_BACKSLASH
+  Semicolon: 74, // KEYCODE_SEMICOLON
+  Quote: 75, // KEYCODE_APOSTROPHE
+  Slash: 76, // KEYCODE_SLASH
+  Space: ANDROID_KEYCODE.SPACE,
+  NumpadMultiply: 155,
+  NumpadAdd: 157,
+  NumpadSubtract: 156,
+  NumpadDecimal: 158,
+  NumpadDivide: 154,
+  NumpadEnter: ANDROID_KEYCODE.ENTER,
+};
+
 export function androidKeycodeForCode(code: string): number | null {
   const letter = /^Key([A-Z])$/.exec(code);
   if (letter) {
@@ -91,7 +114,21 @@ export function androidKeycodeForCode(code: string): number | null {
   if (digit) {
     return 7 + Number(digit[1]); // KEYCODE_0..9
   }
-  return null;
+  const numpad = /^Numpad([0-9])$/.exec(code);
+  if (numpad) {
+    return 144 + Number(numpad[1]); // KEYCODE_NUMPAD_0..9
+  }
+  const fKey = /^F([1-9]|1[0-2])$/.exec(code);
+  if (fKey) {
+    return 131 + Number(fKey[1]) - 1; // KEYCODE_F1..F12
+  }
+  return CODE_KEYCODES[code] ?? null;
+}
+
+function isPrintableKey(key: string): boolean {
+  // Single code point (emoji from the OS picker are surrogate pairs,
+  // so key.length === 2) and not a control character.
+  return [...key].length === 1 && key.codePointAt(0)! >= 0x20 && key !== '\u007f';
 }
 
 /**
@@ -99,6 +136,12 @@ export function androidKeycodeForCode(code: string): number | null {
  * Paste (Ctrl/Cmd+V) stays a clipboard operation handled by the caller.
  */
 export function mirrorKeyActionForKeyDown(event: MirrorKeyEventLike): MirrorKeyAction {
+  // AltGr composes a printable character (ABNT2: AltGr+2 = ²). Windows
+  // reports it as Ctrl+Alt, which must not become a Ctrl+Alt shortcut.
+  if (event.altGraph && isPrintableKey(event.key)) {
+    return { type: 'text', text: event.key };
+  }
+
   const shortcut = event.ctrlKey || event.metaKey;
 
   if (shortcut && event.code === 'KeyV' && !event.shiftKey) {
@@ -110,7 +153,9 @@ export function mirrorKeyActionForKeyDown(event: MirrorKeyEventLike): MirrorKeyA
     return { type: 'keycode', keycode: special, metaState: metaStateFor(event) };
   }
 
-  if (shortcut) {
+  // Ctrl/Cmd/Alt combos and F-keys are keycodes, not text: Alt+A used
+  // to inject the letter "a" into the focused field.
+  if (shortcut || event.altKey || /^F([1-9]|1[0-2])$/.test(event.code)) {
     const keycode = androidKeycodeForCode(event.code);
     if (keycode !== null) {
       return { type: 'keycode', keycode, metaState: metaStateFor(event) };
@@ -121,7 +166,7 @@ export function mirrorKeyActionForKeyDown(event: MirrorKeyEventLike): MirrorKeyA
   // Printable character (including space and composed accents). Dead
   // keys report key === 'Dead' and compose into the next keydown, whose
   // key already carries the composed character.
-  if (event.key.length === 1) {
+  if (isPrintableKey(event.key)) {
     return { type: 'text', text: event.key };
   }
 
@@ -137,8 +182,9 @@ export function mirrorKeycodeForKeyUp(event: MirrorKeyEventLike): number | null 
   if (special !== undefined) {
     return special;
   }
-  if (event.ctrlKey || event.metaKey) {
-    return androidKeycodeForCode(event.code);
-  }
-  return null;
+  // Modifier state at keyup is unreliable: releasing Ctrl before the
+  // letter used to drop the keyup entirely, leaving the key stuck down
+  // on the device. Always map the physical key; the caller tracks
+  // which keycodes it actually pressed and only releases those.
+  return androidKeycodeForCode(event.code);
 }

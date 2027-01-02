@@ -14,6 +14,34 @@ export function parsePathSegments(path: string): Array<string | number> {
   return segments;
 }
 
+/**
+ * Assign as a plain own data property. A normal `record['__proto__'] = v`
+ * assignment invokes the prototype setter instead of creating a field, and
+ * traversing inherited properties (`__proto__`, `constructor.prototype`)
+ * would let a merge path like `__proto__.polluted` write onto
+ * Object.prototype — polluting every object in the proxy/app process.
+ * Merge paths and override bodies can come from imported environments, so
+ * all path reads/writes below only ever touch own properties.
+ */
+export function setOwnProperty(
+  record: Record<string, unknown>,
+  key: string,
+  value: unknown,
+): void {
+  Object.defineProperty(record, key, {
+    value,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+}
+
+function getOwnProperty(value: unknown, key: string): unknown {
+  if (value === null || typeof value !== 'object') return undefined;
+  if (!Object.prototype.hasOwnProperty.call(value, key)) return undefined;
+  return (value as Record<string, unknown>)[key];
+}
+
 export function getValueAtPath(value: unknown, path: string): unknown {
   if (!path) return value;
 
@@ -24,7 +52,7 @@ export function getValueAtPath(value: unknown, path: string): unknown {
       if (!Array.isArray(current)) return undefined;
       current = current[segment];
     } else if (typeof current === 'object') {
-      current = (current as Record<string, unknown>)[segment];
+      current = getOwnProperty(current, segment);
     } else {
       return undefined;
     }
@@ -50,11 +78,16 @@ export function setValueAtPath(value: unknown, path: string, nextValue: unknown)
       }
       current = current[segment];
     } else {
-      const record = current as Record<string, unknown>;
-      if (record[segment] === undefined) {
-        record[segment] = typeof nextSegment === 'number' ? [] : {};
+      if (current === null || typeof current !== 'object' || Array.isArray(current)) {
+        return clone;
       }
-      current = record[segment];
+      const record = current as Record<string, unknown>;
+      // Own-property check only: an inherited `__proto__`/`constructor`
+      // must be shadowed by a fresh object, never traversed into.
+      if (getOwnProperty(record, segment) === undefined) {
+        setOwnProperty(record, segment, typeof nextSegment === 'number' ? [] : {});
+      }
+      current = getOwnProperty(record, segment);
     }
   }
 
@@ -62,8 +95,8 @@ export function setValueAtPath(value: unknown, path: string, nextValue: unknown)
   if (typeof last === 'number') {
     if (!Array.isArray(current)) return clone;
     current[last] = nextValue;
-  } else {
-    (current as Record<string, unknown>)[last] = nextValue;
+  } else if (current !== null && typeof current === 'object' && !Array.isArray(current)) {
+    setOwnProperty(current as Record<string, unknown>, last, nextValue);
   }
 
   return clone;

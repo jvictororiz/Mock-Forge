@@ -114,7 +114,10 @@ function flattenParams(
   return out;
 }
 
-const EVENT_NAME_KEYS = ['event_name', 'eventName', 'event_type', 'event', 'name', 'action', 'type'];
+// Deliberately no bare 'name'/'type'/'action': SDK config and state
+// dumps ({"name":"config",...}, {"type":"granted","name":"user"}) were
+// being reported as analytics events.
+const EVENT_NAME_KEYS = ['event_name', 'eventName', 'event_type', 'event'];
 const PARAMS_KEYS = ['params', 'parameters', 'event_properties', 'properties', 'props', 'data', 'attributes'];
 
 function eventFromJson(
@@ -185,7 +188,7 @@ export function extractAnalyticsEvent(entry: LogcatEntry): AnalyticsEvent | null
   const { tag, message } = entry;
 
   // Firebase / GA4: "Logging event: origin=app,name=screen_view,params=Bundle[{...}]"
-  const firebase = /Logging event:\s*origin=(\w+),name=([\w-]+)(?:,params=(Bundle\[\{.*\}\]))?/.exec(message);
+  const firebase = /^Logging event:\s*origin=(\w+),name=([\w-]+)(?:,params=(Bundle\[\{.*\}\]))?/.exec(message);
   if (firebase) {
     return {
       source: 'Firebase',
@@ -206,13 +209,14 @@ export function extractAnalyticsEvent(entry: LogcatEntry): AnalyticsEvent | null
   }
   if (sdk) {
     const kv = parseKeyValues(message);
-    const name = kv.event_name ?? kv.eventName ?? kv.event ?? kv.name;
+    // No bare name= fallback: SDK init/config lines carry name=<app or
+    // campaign> and were detected as events named after the app.
+    const name = kv.event_name ?? kv.eventName ?? kv.event;
     if (name) {
       const params = { ...kv };
       delete params.event_name;
       delete params.eventName;
       delete params.event;
-      delete params.name;
       return { source: sdk.source, name, params, entryId: entry.id, time: entry.time, tag, raw: entry.raw };
     }
     // SDK tag with a quoted event name, e.g. Amplitude: track "Purchase Completed"
@@ -242,8 +246,11 @@ export function extractAnalyticsEvent(entry: LogcatEntry): AnalyticsEvent | null
     return { source: 'generic', name, params, entryId: entry.id, time: entry.time, tag, raw: entry.raw };
   }
 
+  // Require "event: <name>" or 'event "<name>"'. The loose form matched
+  // prose like "logging event handler registered for click" and
+  // reported the rest of the sentence as an event name.
   const phrase = new RegExp(
-    `${EVENT_PHRASE.source}[:\\s]+["']?([\\w][\\w .:/-]{1,60}?)["']?(?:\\s*[,({]|$)`,
+    `${EVENT_PHRASE.source}(?:\\s*:\\s*["']?|\\s+["'])([\\w][\\w .:/-]{1,60}?)["']?(?:\\s*[,({]|$)`,
     'i',
   ).exec(message);
   if (phrase && (ANALYTICS_HINT.test(tag) || ANALYTICS_HINT.test(message))) {

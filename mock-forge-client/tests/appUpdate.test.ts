@@ -341,3 +341,11 @@ describe('macZipSwapScript', () => {
     expect(script).toContain('open "$app_path"');
   });
 });
+
+describe('compareVersions prerelease', () => {
+  it('treats prerelease as older than the same release', () => {
+    expect(compareVersions('0.9.3-beta', '0.9.3')).toBe(-1);
+    expect(compareVersions('0.9.3', '0.9.3-beta.1')).toBe(1);
+    expect(compareVersions('0.9.10', '0.9.2')).toBe(1);
+  });
+});

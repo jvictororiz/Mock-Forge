@@ -93,10 +93,10 @@ export function AdbPairingCard({ onConnected }: { onConnected: () => void }) {
         <div style={styles.qrBox}>
           {state === 'connected' ? (
             <div style={styles.successMark}>✓</div>
-          ) : qrDataUrl ? (
+          ) : qrDataUrl && state !== 'error' && state !== 'expired' ? (
             <img src={qrDataUrl} alt="QR code" style={{ ...styles.qrImage, ...(busy ? styles.qrDimmed : {}) }} />
           ) : (
-            <div style={styles.qrPlaceholder}>…</div>
+            <div style={styles.qrPlaceholder}>{state === 'error' || state === 'expired' ? '✕' : '…'}</div>
           )}
           {state === 'waiting' && secondsLeft !== null ? (
             <div style={styles.expiry}>{t.devices.pairExpiresIn(secondsLeft)}</div>

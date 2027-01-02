@@ -22,6 +22,7 @@ export function startAdbDeviceTracker(onChange: () => void): void {
   trackerProcess = child;
 
   child.stdout?.on('data', () => {
+    trackerRestartDelayMs = 1000; // alive: backoff can reset
     onChange();
   });
 
@@ -46,7 +47,9 @@ export function startAdbDeviceTracker(onChange: () => void): void {
   };
   child.on('exit', onGone);
   child.on('error', onGone);
-  trackerRestartDelayMs = 1000;
+  // No reset here: auto-restart goes through startAdbDeviceTracker, so
+  // resetting on start defeated the backoff (respawn every ~1s forever
+  // when adb track-devices dies instantly).
 }
 
 export function stopAdbDeviceTracker(): void {

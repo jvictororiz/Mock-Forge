@@ -127,14 +127,16 @@ function attachClientDisconnectMonitor(clientReq, clientRes, context) {
     },
     writeToClient(chunk) {
       if (!chunk || clientRes.writableEnded || clientRes.destroyed) {
-        return;
+        return true;
       }
 
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       state.pendingWrites += 1;
 
       try {
-        clientRes.write(buffer, (err) => {
+        // Return the socket's backpressure signal so callers can pause
+        // the upstream instead of buffering unboundedly for a slow client.
+        return clientRes.write(buffer, (err) => {
           state.pendingWrites = Math.max(0, state.pendingWrites - 1);
           if (err) {
             this.markClientWriteError(err);
@@ -147,6 +149,7 @@ function attachClientDisconnectMonitor(clientReq, clientRes, context) {
         state.pendingWrites = Math.max(0, state.pendingWrites - 1);
         this.markClientWriteError(err);
         tryDrain();
+        return true;
       }
     },
     getDisconnectSnapshot() {

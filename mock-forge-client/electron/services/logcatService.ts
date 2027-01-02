@@ -77,7 +77,9 @@ class LogcatService {
     };
     proc.on('exit', onGone);
     proc.on('error', onGone);
-    this.restartDelayMs = 1000;
+    // restartDelayMs resets in consume(), not here: resetting on every
+    // start() also reset it on every auto-restart, so a device that
+    // kills logcat instantly was respawned every ~1s forever.
 
     return { success: true };
   }
@@ -119,6 +121,7 @@ class LogcatService {
   }
 
   private consume(chunk: string): void {
+    this.restartDelayMs = 1000; // stream is alive: backoff can reset
     this.buffer += chunk;
     // A device spewing one endless line must not grow memory unbounded.
     if (this.buffer.length > 1_000_000 && !this.buffer.includes('\n')) {
@@ -131,11 +134,13 @@ class LogcatService {
       if (entry) {
         this.nextId += 1;
         this.pending.push(entry);
+        // Flush mid-chunk too: checking only after the loop let one
+        // big pipe chunk become a single multi-thousand-entry IPC
+        // batch, defeating MAX_BATCH.
+        if (this.pending.length >= MAX_BATCH) this.flush();
       }
     }
-    if (this.pending.length >= MAX_BATCH) {
-      this.flush();
-    } else if (this.pending.length > 0 && !this.flushTimer) {
+    if (this.pending.length > 0 && !this.flushTimer) {
       this.flushTimer = setTimeout(() => this.flush(), BATCH_MS);
     }
   }
@@ -154,23 +159,51 @@ class LogcatService {
 
 export const logcatService = new LogcatService();
 
+/**
+ * Quote a value for the *device* shell. `adb shell a b c` joins its
+ * arguments and the phone's /bin/sh parses the result, so an unquoted
+ * deep link like myapp://x?a=1&b=2 was split at the & (the app only
+ * ever saw a=1) and intent://…#Intent;scheme=…;end fell apart at the
+ * semicolons — quite apart from $(…) in a saved link running on the
+ * device. Single quotes are the only quoting Android's sh honors
+ * literally; embedded quotes use the standard '\'' dance.
+ */
+export function shellQuoteForAdb(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+export function validateDeepLinkUri(uri: string): string | null {
+  const trimmed = uri.trim();
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    return 'Invalid URI: expected scheme://…';
+  }
+  if (/[\s\u0000-\u001f\u007f]/.test(trimmed)) {
+    return 'Invalid URI: spaces and control characters must be percent-encoded (e.g. %20)';
+  }
+  return null;
+}
+
 export function openDeepLink(
   deviceId: string,
   uri: string,
 ): Promise<{ success: boolean; error?: string; output?: string }> {
   const trimmed = uri.trim();
-  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed) && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
-    return Promise.resolve({ success: false, error: 'Invalid URI: expected scheme://…' });
+  const invalid = validateDeepLinkUri(trimmed);
+  if (invalid) {
+    return Promise.resolve({ success: false, error: invalid });
   }
   const adb = resolveAdbPath() ?? 'adb';
   return new Promise((resolve) => {
     execFile(
       adb,
-      ['-s', deviceId, 'shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', trimmed],
+      ['-s', deviceId, 'shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', shellQuoteForAdb(trimmed)],
       { env: getShellEnv(), timeout: 15_000 },
       (error, stdout, stderr) => {
         const output = `${stdout ?? ''}${stderr ?? ''}`.trim();
-        if (error || /Error|Exception/i.test(output)) {
+        // Anchored: the success line echoes the URI ("Starting: Intent
+        // { dat=myapp://error-page }"), so a bare /Error/ match
+        // reported failure for links that opened fine.
+        if (error || /(^|\n)\s*Error\b|Exception|Activity not found/.test(output)) {
           resolve({
             success: false,
             error: output || (error as Error)?.message || 'Failed to open deep link',

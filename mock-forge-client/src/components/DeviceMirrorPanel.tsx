@@ -55,7 +55,9 @@ export function DeviceMirrorPanel({
     }
   };
   const pointerDownRef = useRef(false);
-  const pasteHandledRef = useRef(false);
+  const lastTouchRef = useRef<MirrorTouchInput | null>(null);
+  const pressedKeycodesRef = useRef<Set<number>>(new Set());
+  const pasteTokenRef = useRef(0);
 
   const activeDevice = serverStatus.adbDevices?.find(
     (device) => device.id === serverStatus.activeAdbDevice && device.state === 'device',
@@ -149,7 +151,28 @@ export function DeviceMirrorPanel({
 
     const sendTouch = (input: MirrorTouchInput | null) => {
       if (!input) return;
+      lastTouchRef.current = input;
       void window.mockforge.mirror.injectTouch(input);
+    };
+
+    // Releasing outside the letterboxed video (or losing focus with a
+    // key held) must still send the up event, or the device keeps the
+    // touch/key pressed until the next press.
+    const releaseTouch = () => {
+      if (!pointerDownRef.current) return;
+      pointerDownRef.current = false;
+      const last = lastTouchRef.current;
+      if (last) {
+        void window.mockforge.mirror.injectTouch({ ...last, action: 'up' });
+      }
+      lastTouchRef.current = null;
+    };
+
+    const releaseKeys = () => {
+      for (const keycode of pressedKeycodesRef.current) {
+        void window.mockforge.mirror.injectKey({ action: 'up', keycode });
+      }
+      pressedKeycodesRef.current.clear();
     };
 
     const onPointerDown = (event: PointerEvent) => {
@@ -170,11 +193,22 @@ export function DeviceMirrorPanel({
     const endPointer = (event: PointerEvent) => {
       if (!pointerDownRef.current) return;
       event.preventDefault();
-      pointerDownRef.current = false;
-      sendTouch(buildTouchInput('up', event.clientX, event.clientY));
+      const up = buildTouchInput('up', event.clientX, event.clientY);
+      if (up) {
+        pointerDownRef.current = false;
+        sendTouch(up);
+        lastTouchRef.current = null;
+      } else {
+        releaseTouch();
+      }
       if (canvas.hasPointerCapture(event.pointerId)) {
         canvas.releasePointerCapture(event.pointerId);
       }
+    };
+
+    const onBlur = () => {
+      releaseTouch();
+      releaseKeys();
     };
 
     const onWheel = (event: WheelEvent) => {
@@ -200,26 +234,44 @@ export function DeviceMirrorPanel({
       const text = event.clipboardData?.getData('text/plain');
       if (!text) return;
       event.preventDefault();
-      pasteHandledRef.current = true;
+      // Claim this paste so the Ctrl/Cmd+V fallback below stands down.
+      pasteTokenRef.current += 1;
       injectPastedText(text);
-      queueMicrotask(() => {
-        pasteHandledRef.current = false;
-      });
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
-      const action = mirrorKeyActionForKeyDown(event);
+      const action = mirrorKeyActionForKeyDown({
+        key: event.key,
+        code: event.code,
+        ctrlKey: event.ctrlKey,
+        metaKey: event.metaKey,
+        altKey: event.altKey,
+        shiftKey: event.shiftKey,
+        repeat: event.repeat,
+        altGraph: event.getModifierState?.('AltGraph') ?? false,
+      });
       if (!action) return;
-      event.preventDefault();
       if (action.type === 'paste') {
-        if (pasteHandledRef.current) return;
-        void navigator.clipboard.readText().then(injectPastedText).catch(() => {});
+        // Do NOT preventDefault: that suppresses the paste event,
+        // whose clipboardData needs no permission. The old flow relied
+        // solely on navigator.clipboard.readText() and silently did
+        // nothing when that was denied. Fall back to readText only if
+        // no paste event claims this keypress.
+        const token = pasteTokenRef.current + 1;
+        pasteTokenRef.current = token;
+        setTimeout(() => {
+          if (pasteTokenRef.current === token) {
+            void navigator.clipboard.readText().then(injectPastedText).catch(() => {});
+          }
+        }, 0);
         return;
       }
+      event.preventDefault();
       if (action.type === 'text') {
         void window.mockforge.mirror.injectText(action.text);
         return;
       }
+      pressedKeycodesRef.current.add(action.keycode);
       void window.mockforge.mirror.injectKey({
         action: 'down',
         keycode: action.keycode,
@@ -229,8 +281,19 @@ export function DeviceMirrorPanel({
     };
 
     const onKeyUp = (event: KeyboardEvent) => {
-      const keycode = mirrorKeycodeForKeyUp(event);
-      if (keycode === null) return;
+      const keycode = mirrorKeycodeForKeyUp({
+        key: event.key,
+        code: event.code,
+        ctrlKey: event.ctrlKey,
+        metaKey: event.metaKey,
+        altKey: event.altKey,
+        shiftKey: event.shiftKey,
+        repeat: event.repeat,
+      });
+      // Only release keys we pressed (plain typing is text, paste is a
+      // clipboard op — neither sent a keycode down).
+      if (keycode === null || !pressedKeycodesRef.current.has(keycode)) return;
+      pressedKeycodesRef.current.delete(keycode);
       event.preventDefault();
       void window.mockforge.mirror.injectKey({ action: 'up', keycode });
     };
@@ -243,6 +306,7 @@ export function DeviceMirrorPanel({
     canvas.addEventListener('paste', onPaste);
     canvas.addEventListener('keydown', onKeyDown);
     canvas.addEventListener('keyup', onKeyUp);
+    canvas.addEventListener('blur', onBlur);
 
     return () => {
       canvas.removeEventListener('pointerdown', onPointerDown);
@@ -253,7 +317,9 @@ export function DeviceMirrorPanel({
       canvas.removeEventListener('paste', onPaste);
       canvas.removeEventListener('keydown', onKeyDown);
       canvas.removeEventListener('keyup', onKeyUp);
-      pointerDownRef.current = false;
+      canvas.removeEventListener('blur', onBlur);
+      releaseTouch();
+      releaseKeys();
     };
   }, [activeDevice?.id, hasRenderedFrame, status.state]);
 

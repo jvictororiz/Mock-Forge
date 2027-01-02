@@ -33,7 +33,9 @@ export function mapClientPointToMirror(
   }
 
   return {
-    x: Math.round((relX - offsetX) / scale),
-    y: Math.round((relY - offsetY) / scale),
+    // The exact right/bottom edge maps to width/height, one past the
+    // last valid device pixel.
+    x: Math.min(videoWidth - 1, Math.max(0, Math.round((relX - offsetX) / scale))),
+    y: Math.min(videoHeight - 1, Math.max(0, Math.round((relY - offsetY) / scale))),
   };
 }

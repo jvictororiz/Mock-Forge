@@ -74,8 +74,10 @@ export function findPairingService(services: MdnsService[], serviceName: string)
 export function findConnectService(services: MdnsService[], host?: string): MdnsService | null {
   const candidates = services.filter((s) => s.type === '_adb-tls-connect._tcp');
   if (host) {
-    const sameHost = candidates.find((s) => s.host === host);
-    if (sameHost) return sameHost;
+    // Strict: after pairing with one phone, falling back to any other
+    // _adb-tls-connect service on the network connected to (and
+    // reported success for) a different device.
+    return candidates.find((s) => s.host === host) ?? null;
   }
   return candidates[0] ?? null;
 }
